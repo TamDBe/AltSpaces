@@ -1,0 +1,213 @@
+import AppKit
+import Combine
+
+/// Wires the Space monitor, the saved names, the labels and the menu bar together.
+@MainActor
+final class AppState: ObservableObject {
+    let monitor = SpaceMonitor()
+    let store = SpaceStore()
+    let desktopLabels = DesktopLabelController()
+    let switchHUD = SpaceSwitchHUD()
+    let missionControlLabel = MissionControlLabel()
+    let spaceSwitcher = SpaceSwitcherController()
+    let missionControlSlide = MissionControlSlide()
+    private let menuBarNames: MenuBarNames
+    private let menuBarRightClick = MenuBarRightClick()
+    private let menuBarToolTip = MenuBarToolTip()
+    private(set) var flashCoordinator: SwitchFlashCoordinator!
+
+    let settings = SettingsStore.shared
+    private(set) var provisioner: SpaceProvisioner!
+
+    @Published private(set) var accessibilityTrusted = Accessibility.isTrusted
+
+    private var cancellables: Set<AnyCancellable> = []
+    private var screenObserver: NSObjectProtocol?
+
+    init() {
+        menuBarNames = MenuBarNames(monitor: monitor, store: store)
+        flashCoordinator = SwitchFlashCoordinator(store: store, hud: switchHUD, screens: desktopLabels)
+        provisioner = SpaceProvisioner(monitor: monitor, store: store)
+        missionControlLabel.workingDisplay = { [weak self] in self?.monitor.current?.displayUUID }
+        missionControlLabel.screenForDisplay = { [weak self] in self?.desktopLabels.screen(forDisplay: $0) }
+        missionControlLabel.spacesForBars = { [weak self] in
+            guard let self else { return [] }
+            return self.monitor.snapshot().spaces.map { ($0, self.store.displayName(for: $0), self.store.style(for: $0)) }
+        }
+        missionControlLabel.fullscreenDisplays = { [weak self] in
+            Dictionary((self?.monitor.spaces ?? []).filter { $0.isCurrent && $0.kind == .fullscreen }.map { ($0.displayUUID, $0.id) },
+                       uniquingKeysWith: { first, _ in first })
+        }
+        missionControlLabel.opensFromFullscreen = { [weak self] displays in
+            guard let self else { return }
+            self.flashCoordinator.willRevealDesktops(on: displays, spaces: self.monitor.spaces)
+        }
+        switchHUD.isMissionControlOpen = { [weak self] in self?.missionControlLabel.isOpen ?? false }
+        // A Space added in Mission Control gets its labels right away, to slide
+        // in with it when you go there next.
+        missionControlLabel.spacesChanged = { [weak self] in
+            guard let self, !self.provisioner.isRunning else { return }
+            let (spaces, current) = self.monitor.snapshot()
+            self.desktopLabels.update(spaces: spaces, current: current, store: self.store)
+            self.flashCoordinator.spacesDidChange(spaces)
+        }
+        missionControlLabel.didNotOpen = { [weak self] in self?.flashCoordinator.willNotRevealDesktops() }
+        missionControlLabel.start()
+        menuBarRightClick.start()
+        menuBarToolTip.start()
+        monitor.ignoresSlides = { [weak self] in self?.missionControlLabel.isOpen ?? false }
+        spaceSwitcher.isMissionControlOpen = { [weak self] in self?.missionControlLabel.isOpen ?? false }
+        spaceSwitcher.willOpen = { [weak self] in self?.monitor.refresh() } // which display has focus
+        missionControlLabel.didOpen = { [weak self] in
+            self?.flashCoordinator.missionControlDidOpen()
+            self?.spaceSwitcher.missionControlDidOpen()
+            self?.missionControlSlide.start()
+        }
+        missionControlSlide.isPaused = { [weak self] in self?.missionControlLabel.awaitsThumbnails ?? false }
+        missionControlSlide.labels = { [weak self] in
+            (self?.desktopLabels.slidingLabels ?? []) + (self?.switchHUD.slidingLabels ?? [])
+        }
+        missionControlLabel.didClose = { [weak self] in
+            self?.spaceSwitcher.missionControlDidClose()
+            self?.missionControlSlide.stop()
+            self?.flashCoordinator.missionControlDidClose()
+            // Spaces may have been added or removed there: give new ones their
+            // labels once macOS reports the current Space reliably again.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                MainActor.assumeIsolated {
+                    guard let self, !self.missionControlLabel.isOpen, !self.provisioner.isRunning else { return }
+                    self.monitor.refresh()
+                }
+            }
+        }
+        spaceSwitcher.bar = missionControlLabel
+        spaceSwitcher.switchTo = { [weak self] id in
+            guard let self else { return }
+            self.monitor.refresh()
+            if let space = self.monitor.spaces.first(where: { $0.id == id }) { self.monitor.switchTo(space) }
+        }
+        spaceSwitcher.start()
+        Publishers.CombineLatest(settings.$spaceSwitcherEnabled, settings.$spaceSwitcherShortcut)
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _, _ in self?.spaceSwitcher.apply() }
+            .store(in: &cancellables)
+        // Fullscreen Space names depend on this setting: refresh labels.
+        settings.$nameFullscreenAfterApp
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateDesktopLabels() }
+            .store(in: &cancellables)
+        // Mission Control (used by Create Spaces Now) reports odd current Spaces:
+        // pause the flash label while it runs, then resync without flashing.
+        provisioner.$isRunning
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] running in
+                guard let self else { return }
+                if running {
+                    self.flashCoordinator.suspend()
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                        MainActor.assumeIsolated {
+                            self.monitor.refresh()
+                            self.flashCoordinator.resume(spaces: self.monitor.spaces)
+                        }
+                    }
+                }
+            }
+            .store(in: &cancellables)
+
+        // Settings toggles apply live.
+        settings.$showDesktopLabel
+            .dropFirst()
+            .sink { [weak self] enabled in
+                guard let self else { return }
+                self.desktopLabels.isEnabled = enabled
+                // The setter stores the value; publish happens before didSet, so update next turn.
+                DispatchQueue.main.async { self.updateDesktopLabels() }
+            }
+            .store(in: &cancellables)
+        settings.$desktopLabelOnTop
+            .dropFirst()
+            .receive(on: RunLoop.main) // after the new value is stored
+            .sink { [weak self] _ in self?.desktopLabels.updateLevel() }
+            .store(in: &cancellables)
+        settings.$showFlash
+            .dropFirst()
+            .sink { [weak self] enabled in
+                guard let self else { return }
+                self.switchHUD.isEnabled = enabled
+                self.monitor.refresh()
+                self.flashCoordinator.prepare(spaces: self.monitor.spaces)
+            }
+            .store(in: &cancellables)
+        settings.$flashFullscreen
+            .dropFirst()
+            .receive(on: RunLoop.main) // after the new value is stored
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.monitor.refresh()
+                self.flashCoordinator.prepare(spaces: self.monitor.spaces)
+            }
+            .store(in: &cancellables)
+
+        // Default Spaces: create missing ones at launch if asked to.
+        if settings.createSpacesAtLaunch, !settings.defaultSpaces.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self else { return }
+                Task { await self.provisioner.run() }
+            }
+        }
+        Publishers.CombineLatest(monitor.$spaces, monitor.$current)
+            .receive(on: RunLoop.main) // defer first pass until the app has launched
+            .sink { [weak self] spaces, current in
+                guard let self else { return }
+                self.desktopLabels.update(spaces: spaces, current: current, store: self.store)
+                self.flashCoordinator.spacesDidChange(spaces)
+            }
+            .store(in: &cancellables)
+        store.$profiles
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateDesktopLabels() }
+            .store(in: &cancellables)
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.desktopLabels.reset()
+                self?.flashCoordinator.screensDidChange()
+                self?.updateDesktopLabels()
+            }
+        }
+        // Per-Space name labels. Each display switches Spaces on its own; moving
+        // focus between displays is no switch. A display's first Space (at launch
+        // or when it is connected) just gets its label prepared quietly.
+        var shown: [String: SkyLight.SpaceID] = [:]
+        monitor.$spaces
+            .map { $0.filter(\.isCurrent) }
+            .receive(on: RunLoop.main) // after launch, so windows can be created
+            .sink { [weak self] current in
+                guard let self else { return }
+                let before = shown
+                shown = Dictionary(current.map { ($0.displayUUID, $0.id) }, uniquingKeysWith: { $1 })
+                for space in current where before[space.displayUUID] != space.id {
+                    self.flashCoordinator.spaceDidChange(to: space, quiet: before[space.displayUUID] == nil)
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Re-reads the Spaces. Called when the menu opens.
+    func refresh() {
+        monitor.refresh()
+        accessibilityTrusted = Accessibility.isTrusted
+    }
+
+    private func updateDesktopLabels() {
+        desktopLabels.update(spaces: monitor.spaces, current: monitor.current, store: store)
+        flashCoordinator.spacesDidChange(monitor.spaces) // names and styles
+        missionControlLabel.refresh()
+    }
+}

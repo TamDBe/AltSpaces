@@ -1,0 +1,160 @@
+import Foundation
+import CoreGraphics
+import QuartzCore
+
+/// Thin, defensive bindings to the private SkyLight (CGS/SLS) window-server API.
+///
+/// Symbols are resolved at runtime with `dlsym`, so a missing or renamed symbol
+/// in a future macOS release degrades a feature instead of crashing at launch.
+/// Every call here works with SIP enabled on macOS 14, 15 and 26, with one
+/// exception noted on `setCurrentSpace`.
+///
+/// Deliberately NOT bound: `SLSMoveWindowsToManagedSpace`, `SLSAddWindowsToSpaces`,
+/// `SLSRemoveWindowsFromSpaces`. With SIP on (macOS 15+) they return success and
+/// do nothing.
+enum SkyLight {
+    typealias ConnectionID = Int32
+    typealias SpaceID = UInt64
+
+    private static let handle: UnsafeMutableRawPointer? = dlopen(
+        "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY
+    )
+
+    private static func symbol<T>(_ name: String, as _: T.Type) -> T? {
+        guard let handle, let sym = dlsym(handle, name) else { return nil }
+        return unsafeBitCast(sym, to: T.self)
+    }
+
+    // MARK: - Function pointer types
+
+    private typealias MainConnectionFn = @convention(c) () -> ConnectionID
+    private typealias CopyManagedDisplaySpacesFn = @convention(c) (ConnectionID) -> Unmanaged<CFArray>?
+    private typealias GetCurrentSpaceFn = @convention(c) (ConnectionID, CFString) -> SpaceID
+    private typealias SetCurrentSpaceFn = @convention(c) (ConnectionID, CFString, SpaceID) -> Void
+    private typealias CopySpacesForWindowsFn = @convention(c) (ConnectionID, Int32, CFArray) -> Unmanaged<CFArray>?
+
+    private static let mainConnectionFn = symbol("SLSMainConnectionID", as: MainConnectionFn.self)
+    private static let copyManagedDisplaySpacesFn = symbol("SLSCopyManagedDisplaySpaces", as: CopyManagedDisplaySpacesFn.self)
+    private static let getCurrentSpaceFn = symbol("SLSManagedDisplayGetCurrentSpace", as: GetCurrentSpaceFn.self)
+    private static let setCurrentSpaceFn = symbol("SLSManagedDisplaySetCurrentSpace", as: SetCurrentSpaceFn.self)
+    private static let copySpacesForWindowsFn = symbol("SLSCopySpacesForWindows", as: CopySpacesForWindowsFn.self)
+    private typealias MoveWindowsFn = @convention(c) (ConnectionID, CFArray, SpaceID) -> Void
+    private static let moveWindowsFn = symbol("SLSMoveWindowsToManagedSpace", as: MoveWindowsFn.self)
+
+    /// True when the read-only calls AltSpaces depends on are present.
+    static var isAvailable: Bool {
+        mainConnectionFn != nil && copyManagedDisplaySpacesFn != nil
+    }
+
+    static var connection: ConnectionID { mainConnectionFn?() ?? 0 }
+
+    // MARK: - Events
+
+    private typealias NotifyProc = @convention(c) (UInt32, UnsafeMutableRawPointer?, Int, UnsafeMutableRawPointer?, ConnectionID) -> Void
+    private typealias RegisterNotifyFn = @convention(c) (ConnectionID, NotifyProc, UInt32, UnsafeMutableRawPointer?) -> Int32
+    private static let registerNotifyFn = symbol("SLSRegisterConnectionNotifyProc", as: RegisterNotifyFn.self)
+    @MainActor private static var spaceCreated: ((CFTimeInterval) -> Void)?
+
+    /// Calls `handler` with the time whenever the window server makes a Space of
+    /// any kind, Mission Control's own included.
+    @MainActor static func onSpaceCreated(_ handler: @escaping (CFTimeInterval) -> Void) {
+        let first = spaceCreated == nil
+        spaceCreated = handler
+        guard first, let registerNotifyFn else { return }
+        _ = registerNotifyFn(connection, { _, _, _, _, _ in
+            let time = CACurrentMediaTime()
+            DispatchQueue.main.async { MainActor.assumeIsolated { SkyLight.spaceCreated?(time) } }
+        }, 1327, nil)
+    }
+
+    // MARK: - Reads
+
+    /// Raw `SLSCopyManagedDisplaySpaces` output: one dictionary per display with
+    /// keys "Display Identifier", "Current Space" and "Spaces".
+    static func managedDisplaySpaces() -> [[String: Any]] {
+        guard let fn = copyManagedDisplaySpacesFn,
+              let array = fn(connection)?.takeRetainedValue() as? [[String: Any]]
+        else { return [] }
+        return array
+    }
+
+    static func currentSpace(displayUUID: String) -> SpaceID? {
+        guard let fn = getCurrentSpaceFn else { return nil }
+        let id = fn(connection, displayUUID as CFString)
+        return id == 0 ? nil : id
+    }
+
+    /// Spaces a set of windows belong to. Mask 0x7 = all spaces (current, other, user).
+    static func spaces(forWindows windowIDs: [CGWindowID]) -> [SpaceID] {
+        guard let fn = copySpacesForWindowsFn, !windowIDs.isEmpty else { return [] }
+        let ids = windowIDs.map { NSNumber(value: $0) } as CFArray
+        guard let result = fn(connection, 0x7, ids)?.takeRetainedValue() as? [NSNumber] else { return [] }
+        return result.map { $0.uint64Value }
+    }
+
+    // Hands back the transform, and is also given room for it (as tried on macOS 26).
+    private typealias SpaceTransformFn = @convention(c) (ConnectionID, SpaceID, UnsafeMutablePointer<CGAffineTransform>) -> CGAffineTransform
+    private static let spaceTransformFn = symbol("SLSSpaceGetTransform", as: SpaceTransformFn.self)
+    static var canReadSpaceOffsets: Bool { spaceTransformFn != nil }
+
+    /// How far a Space is moved sideways right now: 0 at rest, in points while
+    /// sliding between Spaces.
+    /// `connection`: read on the main thread (asking for it elsewhere can crash).
+    static func offset(of space: SpaceID, connection: ConnectionID) -> CGFloat {
+        guard let spaceTransformFn else { return 0 }
+        var room = CGAffineTransform.identity
+        return spaceTransformFn(connection, space, &room).tx
+    }
+
+    // MARK: - Writes
+
+    /// Moves AltSpaces' own window to a Space without visiting it. (Checked on
+    /// macOS 26: works for windows of our own connection.)
+    @discardableResult
+    static func moveWindow(_ windowID: CGWindowID, toSpace space: SpaceID) -> Bool {
+        guard let fn = moveWindowsFn else { return false }
+        fn(connection, [NSNumber(value: windowID)] as CFArray, space)
+        return spaces(forWindows: [windowID]) == [space]
+    }
+
+    private typealias SpaceCreateFn = @convention(c) (ConnectionID, Int32, CFDictionary?) -> SpaceID
+    private typealias SpaceLevelFn = @convention(c) (ConnectionID, SpaceID, Int32) -> Int32
+    private typealias ShowSpacesFn = @convention(c) (ConnectionID, CFArray) -> Int32
+    private typealias AddWindowsFn = @convention(c) (ConnectionID, SpaceID, CFArray, Int32) -> Int32
+    private static let addWindowsFn = symbol("SLSSpaceAddWindowsAndRemoveFromSpaces", as: AddWindowsFn.self)
+
+    /// A layer of the window server's own above all desktops: not a desktop,
+    /// not in Mission Control, gone when AltSpaces quits. 0 if unavailable.
+    private static let overlaySpace: SpaceID = {
+        guard addWindowsFn != nil,
+              let create = symbol("SLSSpaceCreate", as: SpaceCreateFn.self),
+              let setLevel = symbol("SLSSpaceSetAbsoluteLevel", as: SpaceLevelFn.self),
+              let show = symbol("SLSShowSpaces", as: ShowSpacesFn.self) else { return 0 }
+        let id = create(connection, 1, nil)
+        guard id != 0 else { return 0 }
+        _ = setLevel(connection, id, 1)
+        _ = show(connection, [NSNumber(value: id)] as CFArray)
+        return id
+    }()
+
+    /// Takes AltSpaces' own window off the desktops and puts it on a layer that
+    /// stays put while desktops change. (A window that joins all Spaces is taken
+    /// off and put back on as you switch, which makes it blink.)
+    @discardableResult
+    static func moveToOverlaySpace(_ windowID: CGWindowID) -> Bool {
+        guard overlaySpace != 0, let fn = addWindowsFn else { return false }
+        _ = fn(connection, overlaySpace, [NSNumber(value: windowID)] as CFArray, 0x7)
+        // On no desktop any more (the layer itself isn't listed).
+        return spaces(forWindows: [windowID]).allSatisfy { $0 == overlaySpace }
+    }
+
+    /// Switches a display to a Space. Experimental: works with SIP on, but on
+    /// macOS 15+ the Dock does not repaint and `activeSpaceDidChange` does not
+    /// fire, so callers should treat the result as best-effort.
+    @discardableResult
+    static func setCurrentSpace(displayUUID: String, space: SpaceID) -> Bool {
+        guard let fn = setCurrentSpaceFn else { return false }
+        fn(connection, displayUUID as CFString, space)
+        return true
+    }
+}

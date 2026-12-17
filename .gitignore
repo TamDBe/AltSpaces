@@ -1,0 +1,21 @@
+.build/
+build/
+*.xcodeproj/
+.swiftpm/
+DerivedData/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+*.log
+*.ips
+
+# Certificates, keys and other secrets
+*.p12
+*.pem
+*.key
+*.cer
+*.crt
+*.csr
+*.mobileprovision
+*.keychain*
+.env*

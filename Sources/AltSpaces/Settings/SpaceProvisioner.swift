@@ -1,0 +1,292 @@
+import AppKit
+import ApplicationServices
+import os
+
+/// Creates missing desktop Spaces and names them from Settings' default list.
+///
+/// macOS has no public API for adding a Space, so this drives Mission Control
+/// through Accessibility: open it, press the Spaces bar's "add desktop" button
+/// the needed number of times, close it. Closing a Space from the menu works
+/// the same way; nothing else ever removes one.
+@MainActor
+final class SpaceProvisioner: ObservableObject {
+    @Published private(set) var status = ""
+    @Published private(set) var isRunning = false
+
+    private let monitor: SpaceMonitor
+    private let store: SpaceStore
+    private let settings = SettingsStore.shared
+    private static let log = Logger(subsystem: "app.altspaces.AltSpaces", category: "provisioner")
+
+    init(monitor: SpaceMonitor, store: SpaceStore) {
+        self.monitor = monitor
+        self.store = store
+    }
+
+    /// Adds Spaces until each connected display has one desktop per default
+    /// assigned to it, then names them.
+    func run() async {
+        guard !isRunning else { return }
+        let entries = settings.defaultSpaces
+        guard !entries.isEmpty else { report("No default Spaces set."); return }
+        isRunning = true
+        defer { isRunning = false }
+
+        monitor.refresh()
+        let missing = plan(entries).missing
+        if !missing.isEmpty {
+            guard Accessibility.isTrusted else {
+                report("Can't add Spaces: AltSpaces needs Accessibility access (System Settings → Privacy & Security → Accessibility).")
+                return
+            }
+            let total = missing.values.reduce(0, +)
+            report("Adding \(total) Space\(total == 1 ? "" : "s")…")
+            let added = await addSpaces(missing)
+            try? await Task.sleep(for: .seconds(1))
+            monitor.refresh()
+            if added < total {
+                applyNames(entries)
+                return // status already says why
+            }
+        }
+        let named = applyNames(entries)
+        let absent = plan(entries).absent.map { "Display \($0)" }.formatted(.list(type: .and))
+        report("Done: \(desktops().count) desktop Spaces" + (named > 0 ? ", \(named) named." : ".")
+               + (absent.isEmpty ? "" : " Skipped the defaults for \(absent) (not connected)."))
+    }
+
+    /// All desktops in macOS's numbering, across displays.
+    private func desktops() -> [SpaceInfo] {
+        monitor.spaces
+            .filter { $0.kind == .desktop }
+            .sorted { $0.index < $1.index }
+    }
+
+    private func plan(_ entries: [DefaultSpace]) -> DefaultSpacePlan {
+        DefaultSpacePlan(entries: entries.map(\.display), desktops: desktops().map(\.displayNumber),
+                         connected: Set(monitor.spaces.map(\.displayNumber)))
+    }
+
+    // MARK: Naming
+
+    /// Gives the k-th desktop of a display that display's k-th default name and
+    /// style; returns how many were changed. Names/styles already set are kept
+    /// unless Overwrite is on.
+    @discardableResult
+    private func applyNames(_ entries: [DefaultSpace]) -> Int {
+        var count = 0
+        let desktops = desktops()
+        for pair in plan(entries).pairs {
+            let entry = entries[pair.entry], space = desktops[pair.desktop]
+            var changed = false
+            let name = entry.name.trimmingCharacters(in: .whitespaces)
+            let existing = store.profiles[space.uuid]?.name ?? ""
+            if !name.isEmpty, existing.isEmpty || (settings.overwriteNames && existing != name) {
+                store.rename(space, to: name)
+                changed = true
+            }
+            if let style = entry.style, !style.isDefault,
+               store.style(for: space) == nil || (settings.overwriteNames && store.style(for: space) != style) {
+                store.setStyle(style, for: space)
+                changed = true
+            }
+            if changed { count += 1 }
+        }
+        return count
+    }
+
+    // MARK: Mission Control automation
+
+    /// Adds Spaces, by display number. Returns how many were added.
+    private func addSpaces(_ counts: [Int: Int]) async -> Int {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
+            report("Can't add Spaces: the Dock isn't running.")
+            return 0
+        }
+        let total = counts.values.reduce(0, +)
+        let ids = displayIDs()
+        openMissionControl()
+        let dockElement = AXUIElementCreateApplication(dock.processIdentifier)
+
+        var buttons: [Int: AXUIElement] = [:]
+        for _ in 0..<20 { // up to ~2 s for Mission Control to appear
+            try? await Task.sleep(for: .milliseconds(100))
+            buttons = [:]
+            for display in counts.keys {
+                buttons[display] = Self.missionControl(in: dockElement, on: ids?[display], of: ids).flatMap(Self.findAddButton)
+            }
+            if buttons.count == counts.count { break }
+        }
+
+        var added = 0
+        adding: for (display, count) in counts.sorted(by: { $0.key < $1.key }) {
+            guard let button = buttons[display] else { continue }
+            for _ in 0..<count {
+                guard AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { break adding }
+                added += 1
+                try? await Task.sleep(for: .milliseconds(450))
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        openMissionControl() // toggles it closed
+        if buttons.count < counts.count {
+            let without = counts.keys.filter { buttons[$0] == nil }.sorted().map { "Display \($0)" }.formatted(.list(type: .and))
+            report("Added \(added) of \(total) Spaces: couldn't find Mission Control's \"add desktop\" button on \(without).")
+        } else if added < total {
+            report("Added \(added) of \(total) Spaces; Mission Control stopped responding.")
+        }
+        Self.log.notice("added \(added, privacy: .public) of \(total, privacy: .public) Spaces")
+        return added
+    }
+
+    // MARK: Closing a Space
+
+    /// macOS keeps at least one desktop on every display.
+    func canClose(_ space: SpaceInfo) -> Bool {
+        space.kind == .fullscreen || (space.kind == .desktop
+            && monitor.spaces.filter { $0.kind == .desktop && $0.displayUUID == space.displayUUID }.count > 1)
+    }
+
+    /// Presses the Space's own close button in Mission Control, so macOS does
+    /// the rest: a desktop's windows move to another one, a fullscreen app
+    /// leaves fullscreen. Returns what went wrong, nil if the Space is closed.
+    func close(_ space: SpaceInfo) async -> String? {
+        guard !isRunning else { return "AltSpaces is still working on your Spaces. Try again in a moment." }
+        guard Accessibility.isTrusted else {
+            return "AltSpaces needs Accessibility access (System Settings → Privacy & Security → Accessibility)."
+        }
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
+            return "The Dock isn't running."
+        }
+        isRunning = true
+        defer { isRunning = false }
+        monitor.refresh()
+        guard canClose(space) else { return "macOS keeps at least one desktop on every display." }
+
+        let ids = displayIDs()
+        openMissionControl()
+        let root = AXUIElementCreateApplication(dock.processIdentifier)
+        var thumbnail: AXUIElement?
+        for _ in 0..<20 where thumbnail == nil { // up to ~2 s for Mission Control to appear
+            try? await Task.sleep(for: .milliseconds(100))
+            thumbnail = Self.missionControl(in: root, on: ids?[space.displayNumber], of: ids).flatMap(Self.findList)
+                .flatMap { self.thumbnail(of: space, in: $0) }
+        }
+        var closed = false
+        if let thumbnail {
+            // Its result says little: the Dock may answer late. Look for the Space instead.
+            AXUIElementPerformAction(thumbnail, "AXRemoveDesktop" as CFString)
+            for _ in 0..<30 where !closed {
+                try? await Task.sleep(for: .milliseconds(100))
+                closed = !monitor.snapshot().spaces.contains { $0.id == space.id }
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        if Self.findList(in: root) != nil { openMissionControl() } // toggles it closed
+        try? await Task.sleep(for: .milliseconds(500))
+        monitor.refresh()
+        Self.log.notice("close Space \(space.id, privacy: .public): found \(thumbnail != nil, privacy: .public), closed \(closed, privacy: .public)")
+        if closed { return nil }
+        return thumbnail == nil ? "Couldn't find it in Mission Control." : "macOS didn't close it."
+    }
+
+    /// The Space's thumbnail, only if the bar clearly matches the window
+    /// server's list: the wrong Space must never be closed.
+    private func thumbnail(of space: SpaceInfo, in list: AXUIElement) -> AXUIElement? {
+        let spaces = monitor.snapshot().spaces.filter { $0.displayUUID == space.displayUUID && ($0.kind == .desktop || $0.kind == .fullscreen) }
+        let thumbnails = Self.children(list)
+        guard thumbnails.count == spaces.count, let index = spaces.firstIndex(where: { $0.id == space.id }) else { return nil }
+        // Desktops are titled "Desktop 2" (in the user's language).
+        if space.kind == .desktop, let title = Self.string(thumbnails[index], kAXTitleAttribute),
+           let number = Int(title.reversed().prefix { $0.isNumber }.reversed().map(String.init).joined()) {
+            let onDisplay = spaces[...index].filter { $0.kind == .desktop }.count
+            guard number == spaces[index].index || number == onDisplay else { return nil }
+        }
+        return thumbnails[index]
+    }
+
+    /// Mission Control's part for a display ("mc.display"), or everything it has
+    /// with a single display. The elements inside can't tell which display they
+    /// are on: a Spaces bar that isn't expanded sits outside of its display.
+    private static func missionControl(in dock: AXUIElement, on display: CGDirectDisplayID?,
+                                       of all: [Int: CGDirectDisplayID]?) -> AXUIElement? {
+        guard all != nil else { return dock }
+        guard let display else { return nil }
+        return first(in: dock, depth: 4) { element in
+            guard string(element, kAXIdentifierAttribute) == "mc.display" else { return false }
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, "AXDisplayID" as CFString, &value) == .success, let id = value as? NSNumber {
+                return id.uint32Value == display
+            }
+            return frame(element)?.origin == CGDisplayBounds(display).origin
+        }
+    }
+
+    private static func findList(in root: AXUIElement) -> AXUIElement? {
+        first(in: root, depth: 6) { string($0, kAXIdentifierAttribute) == "mc.spaces.list" }
+    }
+
+    /// The first element that fits, nearest to the root.
+    private static func first(in root: AXUIElement, depth: Int, where fits: (AXUIElement) -> Bool) -> AXUIElement? {
+        var queue: [(AXUIElement, Int)] = [(root, 0)]
+        while !queue.isEmpty {
+            let (element, level) = queue.removeFirst()
+            if fits(element) { return element }
+            if level < depth { queue += children(element).map { ($0, level + 1) } }
+        }
+        return nil
+    }
+
+    private static func children(_ element: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success else { return [] }
+        return value as? [AXUIElement] ?? []
+    }
+
+    /// The displays by number; nil with a single one.
+    private func displayIDs() -> [Int: CGDirectDisplayID]? {
+        let uuids = Dictionary(monitor.spaces.map { ($0.displayNumber, $0.displayUUID) }, uniquingKeysWith: { a, _ in a })
+        guard uuids.count > 1 else { return nil }
+        return uuids.compactMapValues { uuid in
+            Displays.id(of: uuid)
+        }
+    }
+
+    private func openMissionControl() {
+        let url = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// Finds the Spaces bar's add button: identifier "mc.spaces.add" where the
+    /// Dock provides it, otherwise a button whose description mentions adding a desktop.
+    private static func findAddButton(in root: AXUIElement) -> AXUIElement? {
+        first(in: root, depth: 8) { string($0, kAXIdentifierAttribute) == "mc.spaces.add" }
+            ?? first(in: root, depth: 8) { element in
+                guard string(element, kAXRoleAttribute) == kAXButtonRole else { return false }
+                let text = [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute]
+                    .compactMap { string(element, $0)?.lowercased() }.joined(separator: " ")
+                return text.contains("add desktop") || text.contains("add space")
+            }
+    }
+
+    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    private static func frame(_ element: AXUIElement) -> CGRect? {
+        var position: CFTypeRef?, size: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success else { return nil }
+        var rect = CGRect.zero
+        AXValueGetValue(position as! AXValue, .cgPoint, &rect.origin)
+        AXValueGetValue(size as! AXValue, .cgSize, &rect.size)
+        return rect
+    }
+
+    private func report(_ message: String) {
+        status = message
+        Self.log.notice("\(message, privacy: .public)")
+    }
+}

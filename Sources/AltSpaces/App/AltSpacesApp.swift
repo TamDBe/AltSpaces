@@ -3,6 +3,11 @@ import SwiftUI
 @main
 struct AltSpacesApp: App {
     @StateObject private var state = AppState()
+    @StateObject private var updater = Updater.shared
+
+    init() {
+        Task { @MainActor in ApplicationsMover.offerIfNeeded() }
+    }
 
     var body: some Scene {
         MenuBarExtra {
@@ -10,6 +15,7 @@ struct AltSpacesApp: App {
                 .environmentObject(state)
                 .environmentObject(state.monitor)
                 .environmentObject(state.store)
+                .environmentObject(updater)
         } label: {
             MenuBarLabel()
                 .environmentObject(state.monitor)

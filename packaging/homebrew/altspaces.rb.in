@@ -1,0 +1,32 @@
+# Homebrew cask for AltSpaces. scripts/release.sh fills in the version and
+# checksum and writes dist/altspaces.rb, which goes in the tap repository
+# (homebrew-tap, next to this one on GitHub) as Casks/altspaces.rb.
+cask "altspaces" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/@REPO@/releases/download/v#{version}/AltSpaces-#{version}.dmg"
+  name "AltSpaces"
+  desc "Menu bar app that names your Spaces"
+  homepage "https://github.com/@REPO@"
+
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  # Sparkle updates the app itself.
+  auto_updates true
+  depends_on macos: ">= :sonoma"
+
+  app "AltSpaces.app"
+
+  uninstall quit: "app.altspaces.AltSpaces"
+
+  zap trash: [
+    "~/Library/Application Support/AltSpaces",
+    "~/Library/Caches/app.altspaces.AltSpaces",
+    "~/Library/HTTPStorages/app.altspaces.AltSpaces",
+    "~/Library/Preferences/app.altspaces.AltSpaces.plist",
+  ]
+end

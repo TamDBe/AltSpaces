@@ -5,6 +5,7 @@ struct MenuView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var monitor: SpaceMonitor
     @EnvironmentObject var store: SpaceStore
+    @EnvironmentObject var updater: Updater
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openSettings) private var openSettings
@@ -41,6 +42,13 @@ struct MenuView: View {
             if !state.accessibilityTrusted {
                 Button("Grant Accessibility access…") { Accessibility.requestIfNeeded() }
                     .help("Needed for the names in Mission Control, the Space Switcher, and adding or closing Spaces")
+            }
+            if updater.isEnabled {
+                Button("Check for Updates…") {
+                    dismiss()
+                    updater.checkForUpdates()
+                }
+                .disabled(!updater.canCheckForUpdates)
             }
             HStack {
                 Button("Refresh") { state.refresh() }

@@ -71,6 +71,18 @@ your password), and `bundle.sh` signs every build with it, so permissions surviv
 rebuild. Without any such certificate, builds are signed ad-hoc and you have to allow
 AltSpaces again after each one. Changing to another certificate also means allowing it again.
 
+## Install
+
+Download the DMG from [Releases](https://github.com/TamDBe/AltSpaces/releases/latest) and
+drag AltSpaces to Applications, or with Homebrew:
+
+```sh
+brew install --cask tamdbe/tap/altspaces
+```
+
+AltSpaces updates itself ("Check for Updates…" in its menu). Releasing a new version:
+[docs/RELEASING.md](docs/RELEASING.md).
+
 ## Permissions
 
 - **Accessibility**: needed for the names in Mission Control, the Space Switcher, switching

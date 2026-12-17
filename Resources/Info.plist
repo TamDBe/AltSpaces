@@ -13,5 +13,11 @@
     <!-- Menu bar only: no Dock icon, no main menu -->
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <!-- Sparkle updates (Sources/AltSpaces/Updates/Updater.swift). The feed is the
+         appcast.xml asset of the latest GitHub release; updates must be signed
+         with the private half of this key. -->
+    <key>SUFeedURL</key><string>https://github.com/TamDBe/AltSpaces/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>CTgw4UhbDP1d8rBhOf9bCq451OynfXo3aw4li7ypSio=</string>
+    <key>SUEnableAutomaticChecks</key><true/>
 </dict>
 </plist>

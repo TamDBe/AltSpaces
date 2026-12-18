@@ -22,3 +22,9 @@ xcuserdata/
 
 # Release output (scripts/release.sh)
 dist/
+
+# Publishing setup, kept locally and out of git
+scripts/release.sh
+.github/
+packaging/
+docs/RELEASING.md

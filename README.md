@@ -3,9 +3,6 @@
 A macOS menu bar app that gives your Spaces names, so you can tell them apart and
 keep each one for its own work. macOS itself only calls them "Desktop 1", "Desktop 2"…
 
-How it works inside, and what macOS does and doesn't allow:
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
 ## What it does
 
 **Names.** Every Space can have a name, font and color, and its own background color
@@ -80,8 +77,7 @@ drag AltSpaces to Applications, or with Homebrew:
 brew install --cask tamdbe/tap/altspaces
 ```
 
-AltSpaces updates itself ("Check for Updates…" in its menu). Releasing a new version:
-[docs/RELEASING.md](docs/RELEASING.md).
+AltSpaces updates itself ("Check for Updates…" in its menu).
 
 ## Permissions
 

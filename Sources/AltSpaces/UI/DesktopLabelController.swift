@@ -179,12 +179,7 @@ final class DesktopLabelController {
     func screen(forDisplay displayUUID: String) -> NSScreen? {
         // "Main": all displays share their Spaces (System Settings › Desktop & Dock).
         if NSScreen.screens.count == 1 || displayUUID == "Main" { return NSScreen.screens.first }
-        return NSScreen.screens.first { screen in
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-                  let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue()
-            else { return false }
-            return (CFUUIDCreateString(nil, uuid) as String).caseInsensitiveCompare(displayUUID) == .orderedSame
-        }
+        return NSScreen.screens.first { Displays.screen($0, is: displayUUID) }
     }
 }
 

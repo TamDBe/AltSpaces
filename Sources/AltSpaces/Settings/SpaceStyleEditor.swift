@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Edits a Space's name and label style (font family, color, menu bar bubble). Used from the
-/// menu bar list (pencil) and from Settings › Spaces (default entries).
+/// menu (pencil) and from Settings › Spaces (default entries).
 struct SpaceStyleEditor: View {
     let title: String
     let placeholder: String
@@ -87,19 +87,27 @@ struct SpaceStyleEditor: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Toggle("Custom color for this Space", isOn: $useCustomColor)
+                HStack {
+                    Text("Color")
+                    Spacer()
+                    Picker("Color", selection: $useCustomColor) {
+                        Text("Default").tag(false)
+                        Text("Custom").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
                 swatchRow($color) { useCustomColor = true }
-                .opacity(useCustomColor ? 1 : 0.5)
+                    .opacity(useCustomColor ? 1 : 0.5)
                 // Always there, so nothing moves as this is switched.
-                Text("Uses the label color from Settings › Labels.").font(.caption).foregroundStyle(.secondary)
+                Text("The label color from Settings › Labels.").font(.caption).foregroundStyle(.secondary)
                     .opacity(useCustomColor ? 0 : 1)
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Menu bar icon background color")
+                    Text("Menu bar background")
                     Spacer()
-                    Picker("", selection: $bubble) { ForEach(Bubble.allCases) { Text($0.rawValue).tag($0) } }
+                    Picker("Menu bar background", selection: $bubble) { ForEach(Bubble.allCases) { Text($0.rawValue).tag($0) } }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
                 // The colors stay in place whichever is picked, so nothing moves.
@@ -107,13 +115,13 @@ struct SpaceStyleEditor: View {
                                   set: { if NSColor($0).alphaComponent < 0.01 { bubble = .none } else { bubbleColor = $0; bubble = .color } }),
                           allowsNone: true) {}
                     .opacity(bubble == .color ? 1 : 0.5)
-                Text(bubble == .standard ? "Uses the background color from Settings › Labels (\(settings.bubble == nil ? "no color" : "on"))."
+                Text(bubble == .standard ? "The background from Settings › General (\(settings.bubble == nil ? "none" : "on"))."
                      : bubble == .none ? "No background behind the name." : " ")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
             HStack {
-                Button("Use Default Style") { fontFamily = nil; useCustomColor = false; color = settings.color; bubble = .standard; bubbleColor = Self.standardBubble }
+                Button("Restore Defaults") { fontFamily = nil; useCustomColor = false; color = settings.color; bubble = .standard; bubbleColor = Self.standardBubble }
                     .disabled(style == nil)
                 Spacer()
                 Button("Cancel", role: .cancel, action: onCancel).keyboardShortcut(.cancelAction)

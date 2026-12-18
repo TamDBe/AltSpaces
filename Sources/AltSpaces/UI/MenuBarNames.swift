@@ -59,7 +59,7 @@ final class MenuBarNames {
             guard let content = window.contentView else { continue }
             MenuBarToolTip.set(on: window)
             var old = content.subviews.first { $0 is NameView } as? NameView
-            let display = Self.displayUUID(Self.screen(of: window)) ?? ""
+            let display = Displays.uuid(of: Self.screen(of: window)) ?? ""
             let found = current?.first { $0.displayUUID.caseInsensitiveCompare(display) == .orderedSame }
             // Between displays: keep the name it has rather than show another's.
             if current != nil, found == nil, old?.text != nil { continue }
@@ -86,12 +86,6 @@ final class MenuBarNames {
     private static func screen(of window: NSWindow) -> NSScreen? {
         let center = NSPoint(x: window.frame.midX, y: window.frame.midY)
         return NSScreen.screens.first { $0.frame.contains(center) } ?? window.screen
-    }
-
-    private static func displayUUID(_ screen: NSScreen?) -> String? {
-        guard let number = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
-        return CFUUIDCreateString(nil, uuid) as String
     }
 
     /// Whether the copy on the display with this point has a bubble.

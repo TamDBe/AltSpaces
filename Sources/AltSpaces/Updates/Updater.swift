@@ -40,10 +40,4 @@ final class Updater: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         controller?.checkForUpdates(nil)
     }
-
-    /// Whether Sparkle checks on its own, once a day by default.
-    var automaticallyChecks: Bool {
-        get { controller?.updater.automaticallyChecksForUpdates ?? false }
-        set { controller?.updater.automaticallyChecksForUpdates = newValue }
-    }
 }

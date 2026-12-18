@@ -154,16 +154,11 @@ final class SpaceMonitor: ObservableObject {
     }
 
     private static func mainDisplayUUID() -> String {
-        guard let uuid = CGDisplayCreateUUIDFromDisplayID(CGMainDisplayID())?.takeRetainedValue() else { return "" }
-        return CFUUIDCreateString(nil, uuid) as String
+        Displays.uuid(of: CGMainDisplayID()) ?? ""
     }
 
     /// The display with the key window.
     private func isMainDisplay(_ displayUUID: String) -> Bool {
-        guard let screen = NSScreen.main,
-              let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue()
-        else { return false }
-        return (CFUUIDCreateString(nil, uuid) as String).caseInsensitiveCompare(displayUUID) == .orderedSame
+        Displays.screen(NSScreen.main, is: displayUUID)
     }
 }

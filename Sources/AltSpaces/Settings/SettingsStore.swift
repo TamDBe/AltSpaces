@@ -101,7 +101,6 @@ final class SettingsStore: ObservableObject {
         static let spaceSwitcherEnabled = true
         static let spaceSwitcherShortcut = SpaceSwitcherController.Shortcut.optionTab
 
-        static let defaultSpaces: [DefaultSpace] = []
         static let createSpacesAtLaunch = false
         static let overwriteNames = false
     }
@@ -212,15 +211,10 @@ final class SettingsStore: ObservableObject {
 
     var color: Color {
         get { Color(nsColor: nsColor) }
-        set {
-            let c = NSColor(newValue).usingColorSpace(.sRGB) ?? .white
-            labelColor = [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent].map(Double.init)
-        }
+        set { labelColor = SpaceStyle.components(of: newValue) }
     }
 
-    var nsColor: NSColor {
-        NSColor(srgbRed: labelColor[0], green: labelColor[1], blue: labelColor[2], alpha: labelColor[3])
-    }
+    var nsColor: NSColor { SpaceStyle.nsColor(labelColor) ?? .white }
 
     var bubbleColor: Color {
         get { SpaceStyle.nsColor(menuBarBubbleColor).map(Color.init(nsColor:)) ?? .clear }
@@ -231,8 +225,11 @@ final class SettingsStore: ObservableObject {
 
     // MARK: Restore defaults
 
+    /// General: the menu bar, the menu, Mission Control and the Space Switcher.
     func restoreGeneral() {
         menuBarStyle = Defaults.menuBarStyle
+        tintMenuBar = Defaults.tintMenuBar
+        menuBarBubbleColor = Defaults.menuBarBubbleColor
         menuIncludesFullscreen = Defaults.menuIncludesFullscreen
         menuShowsNumbers = Defaults.menuShowsNumbers
         nameFullscreenAfterApp = Defaults.nameFullscreenAfterApp
@@ -241,10 +238,9 @@ final class SettingsStore: ObservableObject {
         spaceSwitcherShortcut = Defaults.spaceSwitcherShortcut
     }
 
+    /// The desktop and flash labels.
     func restoreLabels() {
         labelColor = Defaults.labelColor
-        tintMenuBar = Defaults.tintMenuBar
-        menuBarBubbleColor = Defaults.menuBarBubbleColor
         textShadow = Defaults.textShadow
         showDesktopLabel = Defaults.showDesktopLabel
         desktopLabelOnTop = Defaults.desktopLabelOnTop
@@ -260,13 +256,7 @@ final class SettingsStore: ObservableObject {
         flashFromMissionControl = Defaults.flashFromMissionControl
     }
 
-    func restoreSpaces() {
-        defaultSpaces = Defaults.defaultSpaces
-        createSpacesAtLaunch = Defaults.createSpacesAtLaunch
-        overwriteNames = Defaults.overwriteNames
-    }
-
-    /// Keeps the default Spaces list: only its settings go back to defaults.
+    /// Everything but the default Spaces list.
     func restoreAll() {
         restoreGeneral()
         restoreLabels()

@@ -1,4 +1,3 @@
-import AppKit
 import ApplicationServices
 
 /// Accessibility permission helpers. AltSpaces needs this for Mission Control: its
@@ -11,11 +10,5 @@ enum Accessibility {
     static func requestIfNeeded() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-    }
-
-    static func openSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
     }
 }

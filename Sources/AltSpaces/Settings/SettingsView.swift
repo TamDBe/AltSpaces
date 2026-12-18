@@ -1,7 +1,7 @@
 import ServiceManagement
 import SwiftUI
 
-/// The Settings window: General, Spaces, Labels, Advanced.
+/// The Settings window, one tab for each part of AltSpaces.
 struct SettingsView: View {
     @EnvironmentObject var settings: SettingsStore
     @EnvironmentObject var provisioner: SpaceProvisioner
@@ -9,11 +9,11 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             GeneralSettingsTab().tabItem { Label("General", systemImage: "gearshape") }
+            SwitcherSettingsTab().tabItem { Label("Switcher", systemImage: "command") }
             SpacesSettingsTab().tabItem { Label("Spaces", systemImage: "rectangle.split.3x1") }
             LabelsSettingsTab().tabItem { Label("Labels", systemImage: "textformat.size") }
-            AdvancedSettingsTab().tabItem { Label("Advanced", systemImage: "wrench.and.screwdriver") }
         }
-        .frame(width: 520)
+        .frame(width: 500)
         .environmentObject(settings)
         .environmentObject(provisioner)
     }
@@ -23,32 +23,60 @@ struct SettingsView: View {
 
 struct GeneralSettingsTab: View {
     @EnvironmentObject var settings: SettingsStore
+    @State private var confirmReset = false
 
     var body: some View {
         Form {
-            LaunchAtLoginRow()
-            Picker("Menu bar shows", selection: $settings.menuBarStyle) {
-                ForEach(SettingsStore.MenuBarStyle.allCases) { Text($0.title).tag($0) }
-            }
-            Toggle("List fullscreen app Spaces in the menu", isOn: $settings.menuIncludesFullscreen)
-            Toggle("Show display numbers in the menu's Spaces list", isOn: $settings.menuShowsNumbers)
-                .help("Groups the Spaces by the display they are on. Display 1 is your main display, the others count from left to right.")
-            Toggle("Name fullscreen Spaces after their app", isOn: $settings.nameFullscreenAfterApp)
-                .help("A fullscreen or split-view Space shows its app's name (e.g. \"Safari | Notes\") unless you named it yourself.")
-            Toggle("Show the Space name in Mission Control", isOn: $settings.showInMissionControl)
             Section {
-                Toggle("Space Switcher shortcut", isOn: $settings.spaceSwitcherEnabled)
-                Picker("Shortcut", selection: $settings.spaceSwitcherShortcut) {
-                    ForEach(SpaceSwitcherController.Shortcut.allCases) { Text($0.title).tag($0) }
-                }
-                .disabled(!settings.spaceSwitcherEnabled)
-            } footer: {
-                Text("Opens Mission Control with the Spaces bar showing desktop thumbnails. Keep holding the modifier and press the key again to highlight the next Space (add ⇧ or use ← for the previous one, 1–9 to jump), then release to go there. Or click a Space; Esc closes.")
-                    .font(.caption).foregroundStyle(.secondary)
+                LaunchAtLoginRow()
             }
-            RestoreDefaultsButton { settings.restoreGeneral() }
+
+            Section("Menu Bar") {
+                Picker("Show", selection: $settings.menuBarStyle) {
+                    ForEach(SettingsStore.MenuBarStyle.allCases) { Text($0.title).tag($0) }
+                }
+                Toggle("Color the name", isOn: $settings.tintMenuBar)
+                    .help("Uses the Space's own color, or the label color.")
+                LabeledContent("Background") {
+                    SystemColorWell(color: $settings.bubbleColor, allowsNone: true)
+                }
+                .help("For none, pick the square with the red slash.")
+            }
+
+            Section("Menu") {
+                Toggle("Include fullscreen apps", isOn: $settings.menuIncludesFullscreen)
+                Toggle("Group by display", isOn: $settings.menuShowsNumbers)
+                    .help("Display 1 is your main display, the others count from left to right.")
+                Toggle("Name fullscreen Spaces after their app", isOn: $settings.nameFullscreenAfterApp)
+                    .help("Such as \"Safari | Notes\", unless you named the Space yourself.")
+            }
+
+            Section {
+                LabeledContent("Version", value: Self.version)
+                LabeledContent("Names and styles") {
+                    Button("Show in Finder") {
+                        try? FileManager.default.createDirectory(at: SpaceStore.folder, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(SpaceStore.folder)
+                    }
+                }
+                LabeledContent("Settings") {
+                    Button("Reset All…") { confirmReset = true }
+                }
+            }
         }
         .formStyle(.grouped)
+        .confirmationDialog("Reset all settings?", isPresented: $confirmReset) {
+            Button("Reset", role: .destructive) { settings.restoreAll() }
+        } message: {
+            Text("Space names, styles and the default Spaces list are kept.")
+        }
+    }
+
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(short) (\(build))"
     }
 }
 
@@ -59,13 +87,13 @@ struct LaunchAtLoginRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Toggle("Launch AltSpaces at login", isOn: Binding(
+            Toggle("Launch at login", isOn: Binding(
                 get: { status == .enabled || status == .requiresApproval },
                 set: { setEnabled($0) }
             ))
             if status == .requiresApproval {
                 HStack {
-                    Text("macOS needs you to allow AltSpaces in Login Items.")
+                    Text("Allow AltSpaces in Login Items.")
                         .font(.caption).foregroundStyle(.orange)
                     Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
                         .controlSize(.small)
@@ -89,6 +117,33 @@ struct LaunchAtLoginRow: View {
     }
 }
 
+// MARK: - Switcher
+
+struct SwitcherSettingsTab: View {
+    @EnvironmentObject var settings: SettingsStore
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Space Switcher", isOn: $settings.spaceSwitcherEnabled)
+                Picker("Shortcut", selection: $settings.spaceSwitcherShortcut) {
+                    ForEach(SpaceSwitcherController.Shortcut.allCases) { Text($0.title).tag($0) }
+                }
+                .disabled(!settings.spaceSwitcherEnabled)
+            } footer: {
+                Footnote("Opens Mission Control. Keep holding the modifier and press the key again for the next Space (⇧ or ← for the previous, 1–9 to jump), then release to switch. Esc cancels.")
+            }
+
+            Section {
+                Toggle("Show Space names in Mission Control", isOn: $settings.showInMissionControl)
+            } footer: {
+                Footnote("Needs Accessibility access, as does the Space Switcher.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
 // MARK: - Spaces
 
 struct SpacesSettingsTab: View {
@@ -106,24 +161,20 @@ struct SpacesSettingsTab: View {
                     Spacer()
                 }
                 if !provisioner.status.isEmpty {
-                    Text(provisioner.status).font(.caption).foregroundStyle(.secondary)
+                    Footnote(provisioner.status)
                 }
             } header: {
                 Text("Default Spaces")
             } footer: {
-                Text("On each display, the first desktop gets the first name assigned to that display, the second desktop the second, and so on. Names for a display that isn't connected are skipped. Display 1 is your main display, the others count from left to right. Click + and type a name; click the pencil to change a name, font or color; drag rows to reorder. Missing Spaces are added through Mission Control (it opens briefly), which needs Accessibility access. Spaces are never removed.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Footnote("Each display's desktops take its names in order. Drag to reorder, double-click to change the font or color. Missing desktops are added through Mission Control; none are ever removed.")
             }
 
             Section {
-                Toggle("Create missing Spaces when AltSpaces starts", isOn: $settings.createSpacesAtLaunch)
-                Toggle("Overwrite names I've already set", isOn: $settings.overwriteNames)
+                Toggle("Create missing Spaces at launch", isOn: $settings.createSpacesAtLaunch)
+                Toggle("Replace names I've set", isOn: $settings.overwriteNames)
             } footer: {
-                Text("To have missing Spaces created when your Mac starts, also turn on Launch AltSpaces at login in General.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Footnote("With Launch at login on, this happens each time your Mac starts.")
             }
-
-            RestoreDefaultsButton { settings.restoreSpaces() }
         }
         .formStyle(.grouped)
     }
@@ -379,140 +430,91 @@ struct DefaultSpacesList: View {
 
 struct LabelsSettingsTab: View {
     @EnvironmentObject var settings: SettingsStore
-    typealias D = SettingsStore.Defaults
 
     var body: some View {
         Form {
-            Section("All labels") {
-                LabeledContent("Label color") {
+            Section("Appearance") {
+                LabeledContent("Color") {
                     SystemColorWell(color: $settings.color)
                 }
-                Toggle("Use the label color in the menu bar", isOn: $settings.tintMenuBar)
-                LabeledContent("Menu bar icon background color") {
-                    SystemColorWell(color: $settings.bubbleColor, allowsNone: true)
-                }
-                .help("For no background, click the color and pick the black square with the red slash.")
-                Toggle("Text shadow", isOn: $settings.textShadow)
-                Picker("Font weight", selection: $settings.desktopWeight) {
+                Picker("Weight", selection: $settings.desktopWeight) {
                     ForEach(SettingsStore.LabelWeight.allCases) { Text($0.title).tag($0) }
                 }
                 Picker("Position", selection: $settings.desktopPosition) {
                     ForEach(SettingsStore.LabelPosition.allCases) { Text($0.title).tag($0) }
                 }
+                Toggle("Shadow", isOn: $settings.textShadow)
             }
 
-            Section(settings.desktopLabelOnTop ? "Desktop label (over your windows)" : "Desktop label (behind your windows)") {
-                Toggle("Show Space name on the desktop", isOn: $settings.showDesktopLabel)
+            Section {
+                Toggle("Show on the desktop", isOn: $settings.showDesktopLabel)
                 Group {
-                    Toggle("Always show the desktop label on top", isOn: $settings.desktopLabelOnTop)
-                        .help("Shows the name over your windows instead of behind them. Clicks go through it.")
-                    SliderRow(title: "Opacity", value: $settings.desktopOpacity, range: 0.1...1,
-                              defaultValue: D.desktopOpacity, format: percent)
-                    SliderRow(title: "Size", value: $settings.desktopSize, range: 0.08...0.32,
-                              defaultValue: D.desktopSize, format: percent)
+                    Toggle("Show above windows", isOn: $settings.desktopLabelOnTop)
+                        .help("Clicks go through it.")
+                    SliderRow(title: "Opacity", value: $settings.desktopOpacity, range: 0.1...1, format: Self.percent)
+                    SliderRow(title: "Size", value: $settings.desktopSize, range: 0.08...0.32, format: Self.percent)
                 }
                 .disabled(!settings.showDesktopLabel)
+            } header: {
+                Text("Desktop Label")
+            } footer: {
+                Footnote("The Space's name, large, on its wallpaper.")
             }
 
-            Section("Flash label (over apps, when you arrive on a Space)") {
-                Toggle("Flash Space name when switching", isOn: $settings.showFlash)
+            Section {
+                Toggle("Show when switching Spaces", isOn: $settings.showFlash)
                 Group {
-                    Toggle("Flash name when entering a fullscreen app", isOn: $settings.flashFullscreen)
-                    Toggle("Flash name when switching with Mission Control", isOn: $settings.flashFromMissionControl)
-                    SliderRow(title: "Fade", value: $settings.flashFade, range: 0...2,
-                              defaultValue: D.flashFade, format: seconds)
-                    SliderRow(title: "Opacity", value: $settings.flashOpacity, range: 0.1...1,
-                              defaultValue: D.flashOpacity, format: percent)
-                    SliderRow(title: "Size", value: $settings.flashSize, range: 0.08...0.32,
-                              defaultValue: D.flashSize, format: percent)
+                    Toggle("Also for fullscreen apps", isOn: $settings.flashFullscreen)
+                    Toggle("Also when switching in Mission Control", isOn: $settings.flashFromMissionControl)
+                    SliderRow(title: "Fade", value: $settings.flashFade, range: 0...2, format: Self.seconds)
+                    SliderRow(title: "Opacity", value: $settings.flashOpacity, range: 0.1...1, format: Self.percent)
+                    SliderRow(title: "Size", value: $settings.flashSize, range: 0.08...0.32, format: Self.percent)
                 }
                 .disabled(!settings.showFlash)
+            } header: {
+                Text("Flash Label")
+            } footer: {
+                VStack(alignment: .leading, spacing: 16) {
+                    Footnote("The name over your windows as you arrive on a Space, then fading out.")
+                    HStack {
+                        Spacer()
+                        Button("Restore Defaults") { settings.restoreLabels() }
+                    }
+                }
             }
-
-
-            RestoreDefaultsButton { settings.restoreLabels() }
         }
         .formStyle(.grouped)
     }
 
-    private func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
-    private func seconds(_ v: Double) -> String { String(format: "%.2f s", v) }
+    private static func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+    private static func seconds(_ v: Double) -> String { String(format: "%.1f s", v) }
 }
 
-/// A slider that shows its value and its default, with a reset button.
+/// A slider with its value at the trailing edge, as in System Settings.
 struct SliderRow: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
-    let defaultValue: Double
     let format: (Double) -> String
-    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        LabeledContent(title) {
             HStack {
-                Text("\(title): \(format(value))")
+                Slider(value: $value, in: range).labelsHidden()
+                Text(format(value))
                     .monospacedDigit()
-                Text("(default \(format(defaultValue)))")
-                    .foregroundStyle(.secondary).font(.caption)
-                Spacer()
-                Button("Reset") { value = defaultValue }
-                    .controlSize(.small)
-                    .disabled(abs(value - defaultValue) < 0.001)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, alignment: .trailing)
             }
-            Slider(value: $value, in: range)
         }
-        .opacity(isEnabled ? 1 : 0.5)
     }
 }
 
-// MARK: - Advanced
-
-struct AdvancedSettingsTab: View {
-    @EnvironmentObject var settings: SettingsStore
-    @State private var confirmReset = false
-
+/// The small gray text under a section.
+struct Footnote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
     var body: some View {
-        Form {
-            Section {
-                Button("Reset All Settings…") { confirmReset = true }
-                Button("Open Settings Folder") {
-                    let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                        .appendingPathComponent("AltSpaces", isDirectory: true)
-                    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(dir)
-                }
-            } footer: {
-                Text("Space names and styles live in spaces.json in that folder. Reset All Settings keeps them, and the default Spaces list.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("About") {
-                LabeledContent("Version", value: Self.version)
-            }
-        }
-        .formStyle(.grouped)
-        .confirmationDialog("Reset all settings to their defaults?", isPresented: $confirmReset) {
-            Button("Reset", role: .destructive) { settings.restoreAll() }
-        } message: {
-            Text("Labels, menu bar and default Spaces settings go back to defaults. Space names, styles and the default Spaces list are kept.")
-        }
-    }
-
-    static var version: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(short) (\(build))"
+        Text(text).font(.caption).foregroundStyle(.secondary)
     }
 }
-
-struct RestoreDefaultsButton: View {
-    let action: () -> Void
-    var body: some View {
-        HStack {
-            Spacer()
-            Button("Restore Defaults", action: action)
-        }
-    }
-}
-

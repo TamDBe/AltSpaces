@@ -11,6 +11,22 @@ enum Displays {
         return id
     }
 
+    /// The UUID macOS gives a display, as Spaces report it.
+    static func uuid(of id: CGDirectDisplayID) -> String? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+
+    static func uuid(of screen: NSScreen?) -> String? {
+        guard let number = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+        return uuid(of: number.uint32Value)
+    }
+
+    /// Whether the screen is the display with this UUID.
+    static func screen(_ screen: NSScreen?, is displayUUID: String) -> Bool {
+        uuid(of: screen)?.caseInsensitiveCompare(displayUUID) == .orderedSame
+    }
+
     /// In the order they are numbered: the main display, then the others from
     /// left to right. (macOS's own list may come in another order each time.)
     /// `area`: where a display is, global with the origin at the top left.

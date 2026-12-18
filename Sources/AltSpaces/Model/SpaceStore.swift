@@ -63,18 +63,20 @@ struct SpaceProfile: Codable, Hashable {
     }
 }
 
-/// Persists Space names and per-Space app pins as JSON in
+/// Persists Space names and styles as JSON in
 /// ~/Library/Application Support/AltSpaces/spaces.json.
 @MainActor
 final class SpaceStore: ObservableObject {
     @Published private(set) var profiles: [String: SpaceProfile] = [:]
 
+    /// ~/Library/Application Support/AltSpaces
+    nonisolated static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("AltSpaces", isDirectory: true)
+
     private let fileURL: URL
 
     init(fileURL: URL? = nil) {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("AltSpaces", isDirectory: true)
-        self.fileURL = fileURL ?? dir.appendingPathComponent("spaces.json")
+        self.fileURL = fileURL ?? Self.folder.appendingPathComponent("spaces.json")
         load()
     }
 

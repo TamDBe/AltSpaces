@@ -81,7 +81,7 @@ final class SettingsStore: ObservableObject {
 
         static let showDesktopLabel = true
         static let desktopLabelOnTop = false
-        static let desktopLabelOverFullscreen = false
+        static let desktopLabelOverFullscreen = true
         static let desktopOpacity = 0.15
         static let desktopSize = 0.22
         static let desktopWeight = LabelWeight.bold

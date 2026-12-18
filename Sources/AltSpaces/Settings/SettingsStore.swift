@@ -81,6 +81,7 @@ final class SettingsStore: ObservableObject {
 
         static let showDesktopLabel = true
         static let desktopLabelOnTop = false
+        static let desktopLabelOverFullscreen = false
         static let desktopOpacity = 0.15
         static let desktopSize = 0.22
         static let desktopWeight = LabelWeight.bold
@@ -122,6 +123,8 @@ final class SettingsStore: ObservableObject {
     @Published var showDesktopLabel: Bool { didSet { defaults.set(showDesktopLabel, forKey: "showDesktopLabel") } }
     /// Over app windows rather than behind them.
     @Published var desktopLabelOnTop: Bool { didSet { defaults.set(desktopLabelOnTop, forKey: "desktopLabelOnTop") } }
+    /// On fullscreen app Spaces too, over the app (with desktopLabelOnTop).
+    @Published var desktopLabelOverFullscreen: Bool { didSet { defaults.set(desktopLabelOverFullscreen, forKey: "desktopLabelOverFullscreen") } }
     @Published var desktopOpacity: Double { didSet { defaults.set(desktopOpacity, forKey: "desktopOpacity") } }
     @Published var desktopSize: Double { didSet { defaults.set(desktopSize, forKey: "desktopSize") } }
     @Published var desktopWeight: LabelWeight { didSet { defaults.set(desktopWeight.rawValue, forKey: "desktopWeight") } }
@@ -180,6 +183,7 @@ final class SettingsStore: ObservableObject {
         textShadow = value("textShadow", Defaults.textShadow)
         showDesktopLabel = value("showDesktopLabel", Defaults.showDesktopLabel)
         desktopLabelOnTop = value("desktopLabelOnTop", Defaults.desktopLabelOnTop)
+        desktopLabelOverFullscreen = value("desktopLabelOverFullscreen", Defaults.desktopLabelOverFullscreen)
         desktopOpacity = value("desktopOpacity", Defaults.desktopOpacity)
         desktopSize = value("desktopSize", Defaults.desktopSize)
         desktopWeight = choice("desktopWeight", Defaults.desktopWeight)
@@ -249,6 +253,7 @@ final class SettingsStore: ObservableObject {
         textShadow = Defaults.textShadow
         showDesktopLabel = Defaults.showDesktopLabel
         desktopLabelOnTop = Defaults.desktopLabelOnTop
+        desktopLabelOverFullscreen = Defaults.desktopLabelOverFullscreen
         desktopOpacity = Defaults.desktopOpacity
         desktopSize = Defaults.desktopSize
         desktopWeight = Defaults.desktopWeight

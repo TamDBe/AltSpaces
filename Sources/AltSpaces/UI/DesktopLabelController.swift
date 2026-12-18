@@ -45,7 +45,7 @@ final class DesktopLabelController {
     /// label's text current, and drops labels of Spaces that are gone.
     func update(spaces: [SpaceInfo], current: SpaceInfo?, store: SpaceStore) {
         guard isEnabled else { return }
-        let live = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
+        let live = Dictionary(uniqueKeysWithValues: spaces.filter(Self.isLabeled).map { ($0.id, $0) })
 
         for (id, overlay) in overlays {
             // A label created while macOS misreported the current Space (e.g. during
@@ -70,10 +70,11 @@ final class DesktopLabelController {
 
         // Every desktop Space gets its label up front. A window joins the active
         // Space when created; labels for other Spaces are then moved there.
-        for space in spaces where space.kind == .desktop && overlays[space.id] == nil {
+        for space in spaces where Self.isLabeled(space) && overlays[space.id] == nil {
             guard let screen = screen(forDisplay: space.displayUUID) else { continue }
             let isCurrent = space.id == current?.id || space.isCurrent
-            let overlay = makeOverlay(on: screen, name: store.displayName(for: space), space: space.id, visible: isCurrent)
+            let overlay = makeOverlay(on: screen, name: store.displayName(for: space), space: space.id, visible: isCurrent,
+                                      fullscreen: space.kind == .fullscreen)
             overlay.model.style = store.style(for: space)
             if !isCurrent {
                 guard SkyLight.moveWindow(CGWindowID(overlay.window.windowNumber), toSpace: space.id) else {
@@ -86,6 +87,13 @@ final class DesktopLabelController {
             }
             overlays[space.id] = overlay
         }
+    }
+
+    /// Desktops, and fullscreen apps when the label is set to go over those too.
+    private static func isLabeled(_ space: SpaceInfo) -> Bool {
+        let settings = SettingsStore.shared
+        return space.kind == .desktop
+            || (space.kind == .fullscreen && settings.desktopLabelOnTop && settings.desktopLabelOverFullscreen)
     }
 
     /// A label made for another Space stays hidden until the window server has
@@ -150,13 +158,15 @@ final class DesktopLabelController {
         }
     }
 
-    private func makeOverlay(on screen: NSScreen, name: String, space id: SkyLight.SpaceID, visible: Bool = true) -> Overlay {
+    private func makeOverlay(on screen: NSScreen, name: String, space id: SkyLight.SpaceID, visible: Bool = true,
+                             fullscreen: Bool = false) -> Overlay {
         let model = DesktopLabelModel(name: name)
         let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.level = level
         // Owned by this Space only, so it moves with the Space during a switch.
-        window.collectionBehavior = [.stationary, .ignoresCycle, .fullScreenNone]
+        // A fullscreen app's Space only takes auxiliary windows.
+        window.collectionBehavior = [.stationary, .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false

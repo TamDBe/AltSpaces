@@ -447,6 +447,8 @@ struct LabelsSettingsTab: View {
                 Group {
                     Toggle("Show above windows", isOn: $settings.desktopLabelOnTop)
                         .help("Clicks go through it.")
+                    Toggle("Show above fullscreen apps", isOn: $settings.desktopLabelOverFullscreen)
+                        .disabled(!settings.desktopLabelOnTop)
                     SliderRow(title: "Opacity", value: $settings.desktopOpacity, range: 0.1...1, format: Self.percent)
                     SliderRow(title: "Size", value: $settings.desktopSize, range: 0.08...0.32, format: Self.percent)
                 }

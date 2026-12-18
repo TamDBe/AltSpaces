@@ -131,7 +131,15 @@ final class AppState: ObservableObject {
         settings.$desktopLabelOnTop
             .dropFirst()
             .receive(on: RunLoop.main) // after the new value is stored
-            .sink { [weak self] _ in self?.desktopLabels.updateLevel() }
+            .sink { [weak self] _ in
+                self?.desktopLabels.updateLevel()
+                self?.updateDesktopLabels() // adds or drops fullscreen apps' labels
+            }
+            .store(in: &cancellables)
+        settings.$desktopLabelOverFullscreen
+            .dropFirst()
+            .receive(on: RunLoop.main) // after the new value is stored
+            .sink { [weak self] _ in self?.updateDesktopLabels() }
             .store(in: &cancellables)
         settings.$showFlash
             .dropFirst()

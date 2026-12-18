@@ -7,8 +7,8 @@ import os
 /// its Spaces bar expanded, so you see macOS's own live desktop thumbnails
 /// (with AltSpaces' names on them), the next Space highlighted. Like ⌘Tab,
 /// while ⌥ is held each further Tab highlights the next Space (⇧Tab / ← previous, → next, 1–9 jump), and
-/// releasing ⌥ goes to the highlighted one. Without a highlight, Mission
-/// Control stays open for the mouse; Esc closes it as usual.
+/// releasing ⌥ goes to the highlighted one, so a single tap goes to the next
+/// Space. Opened some other way, Mission Control stays open for the mouse.
 ///
 /// Mission Control always shows the window overview too; macOS has no way to
 /// open the Spaces bar on its own. The bar normally expands only when the
@@ -113,6 +113,7 @@ final class SpaceSwitcherController {
         Self.log.notice("shortcut: open mission control")
         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
         startSessionIfNeeded()
+        armed = true // a single tap goes to the next Space, as ⌘Tab does
         expandBar(attempt: 0)
         stepWhenShown(since: CACurrentMediaTime())
     }
@@ -123,9 +124,13 @@ final class SpaceSwitcherController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.pollTimer != nil, let bar = self.bar, !bar.hasHighlight,
-                      CACurrentMediaTime() - start < 2 else { return }
+                      CACurrentMediaTime() - start < 2 else { self?.switchWhenShown = false; return }
                 guard bar.knowsCurrent else { self.stepWhenShown(since: start); return }
                 bar.stepHighlight(1)
+                if self.switchWhenShown {
+                    self.switchWhenShown = false
+                    bar.activateHighlight { [weak self] space in self?.switchTo(space) }
+                }
             }
         }
     }
@@ -137,6 +142,8 @@ final class SpaceSwitcherController {
     /// A Tab/arrow/digit moved the highlight since ⌥ went down: releasing switches.
     private var armed = false
     private var lastPointer: CGPoint?
+    /// ⌥ was let go before the first highlight showed: switch once it does.
+    private var switchWhenShown = false
 
     /// ⌥+arrows and ⌥+1–9 are hot keys while the session lasts (they don't
     /// reach other apps). The modifier and the pointer are polled at 60 Hz:
@@ -243,11 +250,13 @@ final class SpaceSwitcherController {
     }
 
     /// ⌥ released: go to the highlighted Space if the keys (or the pointer)
-    /// chose one while it was held. Otherwise Mission Control stays open.
+    /// chose one while it was held (the shortcut itself does). Otherwise
+    /// Mission Control stays open.
     private func modifierReleased() {
         defer { armed = false }
         Self.log.notice("modifier released, armed: \(self.armed, privacy: .public)")
-        guard armed, let bar, bar.hasHighlight else { return }
+        guard armed, let bar else { return }
+        guard bar.hasHighlight else { switchWhenShown = true; return }
         bar.activateHighlight { [weak self] space in self?.switchTo(space) }
     }
 
@@ -258,6 +267,7 @@ final class SpaceSwitcherController {
         pollTimer = nil
         removeClickTap()
         armed = false
+        switchWhenShown = false
         modifierHeld = false
     }
 

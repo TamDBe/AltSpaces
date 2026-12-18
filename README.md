@@ -9,7 +9,7 @@ Press **⌥Tab** to open Mission Control with every Space's name on its thumbnai
 holding ⌥ and press Tab again to move to the next Space (⇧ or ← goes back, 1–9 jumps),
 then let go to switch. Esc cancels.
 
-![The Space Switcher stepping through named Spaces in Mission Control](docs/images/switcher.gif)
+![Option-Tab opens Mission Control with every Space named, then switches to the next one](docs/images/switcher.gif)
 
 The shortcut can also be ⌥\` or ⌃⌥Tab.
 
@@ -19,7 +19,7 @@ Give every Space a name, and if you like a font, a color and a menu bar backgrou
 The menu bar shows where you are (on each display, with several), and its menu lists
 all your Spaces: click one to go there, or the pencil to rename it.
 
-![The current Space's name in the menu bar, and every Space's name in Mission Control](docs/images/names.png)
+![Two Spaces' names and colors in the menu bar, and every Space's name in Mission Control, fullscreen apps included](docs/images/names.png)
 
 Set up a list of default names per display in Settings › Spaces, and AltSpaces adds the
 desktops you're missing and names them in order, now or each time it starts.

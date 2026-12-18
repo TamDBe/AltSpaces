@@ -24,7 +24,7 @@ struct MenuBarLabel: View {
                 Text(Self.title(for: current, store: store))
             }
         } else {
-            Image(systemName: "square.split.2x2")
+            Image(nsImage: MenuBarIcon.image)
         }
     }
 

@@ -483,7 +483,7 @@ struct AdvancedSettingsTab: View {
                     NSWorkspace.shared.open(dir)
                 }
             } footer: {
-                Text("Space names and styles live in spaces.json in that folder. Reset All Settings keeps them.")
+                Text("Space names and styles live in spaces.json in that folder. Reset All Settings keeps them, and the default Spaces list.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("About") {
@@ -494,7 +494,7 @@ struct AdvancedSettingsTab: View {
         .confirmationDialog("Reset all settings to their defaults?", isPresented: $confirmReset) {
             Button("Reset", role: .destructive) { settings.restoreAll() }
         } message: {
-            Text("Labels, menu bar and default Spaces settings go back to defaults. Space names and styles are kept.")
+            Text("Labels, menu bar and default Spaces settings go back to defaults. Space names, styles and the default Spaces list are kept.")
         }
     }
 

@@ -81,7 +81,7 @@ final class SettingsStore: ObservableObject {
 
         static let showDesktopLabel = true
         static let desktopLabelOnTop = false
-        static let desktopOpacity = 0.55
+        static let desktopOpacity = 0.15
         static let desktopSize = 0.22
         static let desktopWeight = LabelWeight.bold
         static let desktopPosition = LabelPosition.center
@@ -94,8 +94,8 @@ final class SettingsStore: ObservableObject {
         static let flashFromMissionControl = false
 
         static let menuBarStyle = MenuBarStyle.name
-        static let menuIncludesFullscreen = false
-        static let menuShowsNumbers = false
+        static let menuIncludesFullscreen = true
+        static let menuShowsNumbers = true
         static let nameFullscreenAfterApp = true
         static let showInMissionControl = true
         static let spaceSwitcherEnabled = true
@@ -266,10 +266,12 @@ final class SettingsStore: ObservableObject {
         overwriteNames = Defaults.overwriteNames
     }
 
+    /// Keeps the default Spaces list: only its settings go back to defaults.
     func restoreAll() {
         restoreGeneral()
         restoreLabels()
-        restoreSpaces()
+        createSpacesAtLaunch = Defaults.createSpacesAtLaunch
+        overwriteNames = Defaults.overwriteNames
     }
 }
 

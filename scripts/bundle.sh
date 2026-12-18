@@ -22,6 +22,7 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 # Sparkle, the updater. SwiftPM leaves the framework next to the binary.
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 if [ "${NO_SIGN:-0}" = 1 ]; then
     echo "Built $APP (unsigned)"

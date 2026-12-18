@@ -25,3 +25,6 @@ dist/
 
 # Release guide, kept locally and out of git
 docs/RELEASING.md
+
+# Editor settings
+.vscode/

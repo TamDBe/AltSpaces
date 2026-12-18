@@ -7,7 +7,8 @@ import os
 /// macOS has no public API for adding a Space, so this drives Mission Control
 /// through Accessibility: open it, press the Spaces bar's "add desktop" button
 /// the needed number of times, close it. Closing a Space from the menu works
-/// the same way; nothing else ever removes one.
+/// the same way; nothing else ever removes one. MissionControlGuard keeps a
+/// stray click from closing Mission Control half way.
 @MainActor
 final class SpaceProvisioner: ObservableObject {
     @Published private(set) var status = ""
@@ -98,6 +99,10 @@ final class SpaceProvisioner: ObservableObject {
     // MARK: Mission Control automation
 
     /// Adds Spaces, by display number. Returns how many were added.
+    ///
+    /// Each press is checked against the window server's list. If Mission
+    /// Control closed on the way (or a press did nothing) it is opened again
+    /// and the rest added, at most `maxRetries` times.
     private func addSpaces(_ counts: [Int: Int]) async -> Int {
         guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
             report("Can't add Spaces: the Dock isn't running.")
@@ -105,38 +110,74 @@ final class SpaceProvisioner: ObservableObject {
         }
         let total = counts.values.reduce(0, +)
         let ids = displayIDs()
-        openMissionControl()
-        let dockElement = AXUIElementCreateApplication(dock.processIdentifier)
+        let root = AXUIElementCreateApplication(dock.processIdentifier)
+        let guardUp = MissionControlGuard()
+        guardUp.begin(total == 1 ? "Adding a Space…" : "Adding \(total) Spaces…")
+        defer { guardUp.end() }
 
-        var buttons: [Int: AXUIElement] = [:]
-        for _ in 0..<20 { // up to ~2 s for Mission Control to appear
-            try? await Task.sleep(for: .milliseconds(100))
-            buttons = [:]
-            for display in counts.keys {
-                buttons[display] = Self.missionControl(in: dockElement, on: ids?[display], of: ids).flatMap(Self.findAddButton)
-            }
-            if buttons.count == counts.count { break }
-        }
-
-        var added = 0
+        var added = 0, retries = 0, missingButton: [Int] = []
+        var stopped: String?
         adding: for (display, count) in counts.sorted(by: { $0.key < $1.key }) {
-            guard let button = buttons[display] else { continue }
-            for _ in 0..<count {
-                guard AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { break adding }
-                added += 1
-                try? await Task.sleep(for: .milliseconds(450))
+            // Counted against the window server, so a press that lands late is never repeated.
+            let start = desktopCount(on: display), target = start + count
+            defer { added += desktopCount(on: display) - start }
+            while desktopCount(on: display) < target {
+                if guardUp.isCancelled { stopped = "cancelled"; break adding }
+                guard let button = await openAndFind(on: display, ids: ids, in: root, cancel: guardUp, find: Self.findAddButton) else {
+                    if guardUp.isCancelled { stopped = "cancelled"; break adding }
+                    missingButton.append(display)
+                    continue adding
+                }
+                let before = desktopCount(on: display)
+                _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
+                guard await !waitForDesktops(on: display, toReach: before + 1) else { continue }
+                guard retries < Self.maxRetries else { stopped = "Mission Control stopped responding"; break adding }
+                retries += 1
+                Self.log.notice("add on display \(display, privacy: .public) didn't land, retry \(retries, privacy: .public)")
             }
         }
-        try? await Task.sleep(for: .milliseconds(300))
-        openMissionControl() // toggles it closed
-        if buttons.count < counts.count {
-            let without = counts.keys.filter { buttons[$0] == nil }.sorted().map { "Display \($0)" }.formatted(.list(type: .and))
+        try? await Task.sleep(for: .milliseconds(200))
+        closeMissionControl(in: root)
+        if !missingButton.isEmpty {
+            let without = missingButton.sorted().map { "Display \($0)" }.formatted(.list(type: .and))
             report("Added \(added) of \(total) Spaces: couldn't find Mission Control's \"add desktop\" button on \(without).")
-        } else if added < total {
-            report("Added \(added) of \(total) Spaces; Mission Control stopped responding.")
+        } else if let stopped {
+            report("Added \(added) of \(total) Spaces; \(stopped).")
         }
-        Self.log.notice("added \(added, privacy: .public) of \(total, privacy: .public) Spaces")
+        Self.log.notice("added \(added, privacy: .public) of \(total, privacy: .public) Spaces, \(retries, privacy: .public) retries")
         return added
+    }
+
+    private static let maxRetries = 2
+
+    /// Opens Mission Control if it isn't open and returns the element `find`
+    /// picks in the display's part of it. Waits up to ~2 s.
+    private func openAndFind(on display: Int, ids: [Int: CGDirectDisplayID]?, in root: AXUIElement,
+                             cancel: MissionControlGuard, find: (AXUIElement) -> AXUIElement?) async -> AXUIElement? {
+        if Self.findList(in: root) == nil { openMissionControl() }
+        for _ in 0..<40 where !cancel.isCancelled {
+            if let found = Self.missionControl(in: root, on: ids?[display], of: ids).flatMap(find) { return found }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return nil
+    }
+
+    private func desktopCount(on display: Int) -> Int {
+        monitor.snapshot().spaces.filter { $0.kind == .desktop && $0.displayNumber == display }.count
+    }
+
+    /// Polls the window server until the display has `count` desktops, for up to ~1.5 s.
+    private func waitForDesktops(on display: Int, toReach count: Int) async -> Bool {
+        for _ in 0..<30 {
+            if desktopCount(on: display) >= count { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return desktopCount(on: display) >= count
+    }
+
+    /// Opening Mission Control toggles it, so only do that while it is open.
+    private func closeMissionControl(in root: AXUIElement) {
+        if Self.findList(in: root) != nil { openMissionControl() }
     }
 
     // MARK: Closing a Space
@@ -164,29 +205,33 @@ final class SpaceProvisioner: ObservableObject {
         guard canClose(space) else { return "macOS keeps at least one desktop on every display." }
 
         let ids = displayIDs()
-        openMissionControl()
         let root = AXUIElementCreateApplication(dock.processIdentifier)
+        let guardUp = MissionControlGuard()
+        guardUp.begin(space.kind == .fullscreen ? "Leaving fullscreen…" : "Closing Space…")
+        defer { guardUp.end() }
         var thumbnail: AXUIElement?
-        for _ in 0..<20 where thumbnail == nil { // up to ~2 s for Mission Control to appear
-            try? await Task.sleep(for: .milliseconds(100))
-            thumbnail = Self.missionControl(in: root, on: ids?[space.displayNumber], of: ids).flatMap(Self.findList)
-                .flatMap { self.thumbnail(of: space, in: $0) }
-        }
         var closed = false
-        if let thumbnail {
+        var attempt = 0
+        while !closed, !guardUp.isCancelled, attempt <= Self.maxRetries {
+            attempt += 1
+            thumbnail = await openAndFind(on: space.displayNumber, ids: ids, in: root, cancel: guardUp) { part in
+                Self.findList(in: part).flatMap { self.thumbnail(of: space, in: $0) }
+            }
+            guard let thumbnail else { break } // not there, or the bar doesn't match: never guess
             // Its result says little: the Dock may answer late. Look for the Space instead.
             AXUIElementPerformAction(thumbnail, "AXRemoveDesktop" as CFString)
             for _ in 0..<30 where !closed {
                 try? await Task.sleep(for: .milliseconds(100))
                 closed = !monitor.snapshot().spaces.contains { $0.id == space.id }
             }
-            try? await Task.sleep(for: .milliseconds(300))
         }
-        if Self.findList(in: root) != nil { openMissionControl() } // toggles it closed
+        try? await Task.sleep(for: .milliseconds(200))
+        closeMissionControl(in: root)
         try? await Task.sleep(for: .milliseconds(500))
         monitor.refresh()
         Self.log.notice("close Space \(space.id, privacy: .public): found \(thumbnail != nil, privacy: .public), closed \(closed, privacy: .public)")
         if closed { return nil }
+        if guardUp.isCancelled { return "Cancelled." }
         return thumbnail == nil ? "Couldn't find it in Mission Control." : "macOS didn't close it."
     }
 

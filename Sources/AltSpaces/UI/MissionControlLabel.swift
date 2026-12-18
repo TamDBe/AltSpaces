@@ -976,9 +976,10 @@ final class MissionControlLabel {
 
     private func closesMissionControl(clickAt point: CGPoint, on target: Target?, frame: CGRect?) -> Bool {
         if let target, let frame {
-            // ⌥-clicked, Mission Control goes to another desktop but stays open.
+            // ⌥-clicked, Mission Control goes to that desktop (if it isn't the
+            // current one) but stays open.
             if CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate),
-               let item = target.bar.items.first(where: { $0.index == target.index }), item.isDesktop, !item.isCurrent { return false }
+               let item = target.bar.items.first(where: { $0.index == target.index }), item.isDesktop { return false }
             // Its top-left corner holds the button that removes the Space.
             return !(point.x < frame.minX + 22 && point.y < frame.minY + 22)
         }
@@ -1094,6 +1095,11 @@ final class MissionControlLabel {
         Self.log.notice("highlight \(self.highlight?.index ?? -1, privacy: .public)")
     }
 
+    /// Whether `target` is the desktop you're on.
+    func isCurrentDesktop(_ target: Target) -> Bool {
+        target.bar.items.contains { $0.index == target.index && $0.isDesktop && $0.isCurrent }
+    }
+
     func setHighlight(_ target: Target) {
         if isOpen, !isDragging { highlight = target }
     }
@@ -1105,6 +1111,10 @@ final class MissionControlLabel {
     }
 
     var hasHighlight: Bool { highlight != nil }
+
+    /// Whether the bar you're working on shows its thumbnails and knows which
+    /// one is the current Space, so a step starts from the right place.
+    var knowsCurrent: Bool { workingBar?.items.contains { $0.isThumbnail && $0.isCurrent } ?? false }
 
     /// Whether the bars show thumbnails (they open as a row of titles).
     var isExpanded: Bool { bars.contains { $0.items.contains(where: \.isThumbnail) } }
@@ -1122,14 +1132,9 @@ final class MissionControlLabel {
         let bar = highlight.bar, index = highlight.index, frame = highlight.frame
         let item = bar.items.first { $0.index == index }
         let target = item?.id
-        // Pressing a fullscreen Space's thumbnail does nothing; the click below does.
         let staysOpen = optionClick && item?.isDesktop == true
-        if item?.isDesktop == true, !staysOpen { leave("switching", to: highlight) }
-        if staysOpen, item?.isCurrent == true, let frame { // already there: that click right away
-            leave("switching")
-            Self.click(at: CGPoint(x: frame.midX, y: frame.midY))
-            return
-        }
+        if staysOpen, item?.isCurrent == true { return } // ⌥-clicked where you already are: nothing to do
+        if !staysOpen { leave("switching", to: highlight) }
         if bar.elements.indices.contains(index) {
             let result = AXUIElementPerformAction(bar.elements[index], kAXPressAction as CFString)
             Self.log.notice("switch: AXPress item \(index, privacy: .public) -> \(result.rawValue, privacy: .public)")

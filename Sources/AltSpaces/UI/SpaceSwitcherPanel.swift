@@ -5,8 +5,8 @@ import os
 
 /// The Space switcher shortcut (⌥Tab by default) opens Mission Control with
 /// its Spaces bar expanded, so you see macOS's own live desktop thumbnails
-/// (with AltSpaces' names on them). Like ⌘Tab, while ⌥ is held each further
-/// Tab highlights the next Space (⇧Tab / ← previous, → next, 1–9 jump), and
+/// (with AltSpaces' names on them), the next Space highlighted. Like ⌘Tab,
+/// while ⌥ is held each further Tab highlights the next Space (⇧Tab / ← previous, → next, 1–9 jump), and
 /// releasing ⌥ goes to the highlighted one. Without a highlight, Mission
 /// Control stays open for the mouse; Esc closes it as usual.
 ///
@@ -114,6 +114,20 @@ final class SpaceSwitcherController {
         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
         startSessionIfNeeded()
         expandBar(attempt: 0)
+        stepWhenShown(since: CACurrentMediaTime())
+    }
+
+    /// The first press highlights the Space after the current one (wrapping),
+    /// as soon as the bar shows its thumbnails.
+    private func stepWhenShown(since start: CFTimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.pollTimer != nil, let bar = self.bar, !bar.hasHighlight,
+                      CACurrentMediaTime() - start < 2 else { return }
+                guard bar.knowsCurrent else { self.stepWhenShown(since: start); return }
+                bar.stepHighlight(1)
+            }
+        }
     }
 
     // MARK: Session (Mission Control open from the shortcut)
@@ -201,7 +215,7 @@ final class SpaceSwitcherController {
             return swallowNextMouseUp
         }
         guard type == .leftMouseDown, event.flags.contains(.maskAlternate),
-              let bar, let target = bar.item(at: event.location) else { return false }
+              let bar, let target = bar.item(at: event.location), !bar.isCurrentDesktop(target) else { return false }
         Self.log.notice("option-click on bar item \(target.index, privacy: .public)")
         swallowNextMouseUp = true
         armed = false

@@ -53,12 +53,6 @@ struct GeneralSettingsTab: View {
 
             Section {
                 LabeledContent("Version", value: Self.version)
-                LabeledContent("Names and styles") {
-                    Button("Show in Finder") {
-                        try? FileManager.default.createDirectory(at: SpaceStore.folder, withIntermediateDirectories: true)
-                        NSWorkspace.shared.open(SpaceStore.folder)
-                    }
-                }
                 LabeledContent("Settings") {
                     Button("Reset All…") { confirmReset = true }
                 }
@@ -136,6 +130,8 @@ struct SwitcherSettingsTab: View {
 
             Section {
                 Toggle("Show Space names in Mission Control", isOn: $settings.showInMissionControl)
+                Toggle("Show fullscreen app names", isOn: $settings.showFullscreenInMissionControl)
+                    .disabled(!settings.showInMissionControl)
             } footer: {
                 Footnote("Needs Accessibility access, as does the Space Switcher.")
             }

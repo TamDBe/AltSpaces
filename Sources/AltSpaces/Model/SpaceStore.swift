@@ -69,14 +69,12 @@ struct SpaceProfile: Codable, Hashable {
 final class SpaceStore: ObservableObject {
     @Published private(set) var profiles: [String: SpaceProfile] = [:]
 
-    /// ~/Library/Application Support/AltSpaces
-    nonisolated static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("AltSpaces", isDirectory: true)
-
     private let fileURL: URL
 
     init(fileURL: URL? = nil) {
-        self.fileURL = fileURL ?? Self.folder.appendingPathComponent("spaces.json")
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("AltSpaces", isDirectory: true)
+        self.fileURL = fileURL ?? folder.appendingPathComponent("spaces.json")
         load()
     }
 

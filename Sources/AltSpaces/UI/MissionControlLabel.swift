@@ -1785,7 +1785,8 @@ private final class SpacesBarOverlay: NSView {
             l.label.contentsScale = scale
             if let d = l.drawn, d.name == item.name, d.style == item.style, d.size == item.rect.size { return }
             l.drawn = (item.name, item.style, item.rect.size)
-            if item.isThumbnail, item.isDesktop, SettingsStore.shared.showInMissionControl {
+            let settings = SettingsStore.shared
+            if item.isThumbnail, settings.showInMissionControl, item.isDesktop || settings.showFullscreenInMissionControl {
                 let renderer = ImageRenderer(content: ThumbnailName(item: item))
                 renderer.scale = scale
                 l.label.contents = renderer.cgImage

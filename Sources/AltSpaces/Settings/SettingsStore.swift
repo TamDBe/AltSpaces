@@ -98,6 +98,7 @@ final class SettingsStore: ObservableObject {
         static let menuShowsNumbers = true
         static let nameFullscreenAfterApp = true
         static let showInMissionControl = true
+        static let showFullscreenInMissionControl = true
         static let spaceSwitcherEnabled = true
         static let spaceSwitcherShortcut = SpaceSwitcherController.Shortcut.optionTab
 
@@ -142,6 +143,8 @@ final class SettingsStore: ObservableObject {
     @Published var menuShowsNumbers: Bool { didSet { defaults.set(menuShowsNumbers, forKey: "menuShowsNumbers") } }
     @Published var nameFullscreenAfterApp: Bool { didSet { defaults.set(nameFullscreenAfterApp, forKey: "nameFullscreenAfterApp") } }
     @Published var showInMissionControl: Bool { didSet { defaults.set(showInMissionControl, forKey: "showInMissionControl") } }
+    /// Names on fullscreen app Spaces' thumbnails too.
+    @Published var showFullscreenInMissionControl: Bool { didSet { defaults.set(showFullscreenInMissionControl, forKey: "showFullscreenInMissionControl") } }
     @Published var spaceSwitcherEnabled: Bool { didSet { defaults.set(spaceSwitcherEnabled, forKey: "spaceSwitcherEnabled") } }
     @Published var spaceSwitcherShortcut: SpaceSwitcherController.Shortcut { didSet { defaults.set(spaceSwitcherShortcut.rawValue, forKey: "spaceSwitcherShortcut") } }
 
@@ -192,6 +195,7 @@ final class SettingsStore: ObservableObject {
         menuShowsNumbers = value("menuShowsNumbers", Defaults.menuShowsNumbers)
         nameFullscreenAfterApp = value("nameFullscreenAfterApp", Defaults.nameFullscreenAfterApp)
         showInMissionControl = value("showInMissionControl", Defaults.showInMissionControl)
+        showFullscreenInMissionControl = value("showFullscreenInMissionControl", Defaults.showFullscreenInMissionControl)
         spaceSwitcherEnabled = value("spaceSwitcherEnabled", Defaults.spaceSwitcherEnabled)
         spaceSwitcherShortcut = choice("spaceSwitcherShortcut", Defaults.spaceSwitcherShortcut)
         if let data = d.data(forKey: "defaultSpaces"),
@@ -234,6 +238,7 @@ final class SettingsStore: ObservableObject {
         menuShowsNumbers = Defaults.menuShowsNumbers
         nameFullscreenAfterApp = Defaults.nameFullscreenAfterApp
         showInMissionControl = Defaults.showInMissionControl
+        showFullscreenInMissionControl = Defaults.showFullscreenInMissionControl
         spaceSwitcherEnabled = Defaults.spaceSwitcherEnabled
         spaceSwitcherShortcut = Defaults.spaceSwitcherShortcut
     }

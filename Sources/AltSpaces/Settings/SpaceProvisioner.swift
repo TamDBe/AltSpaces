@@ -72,7 +72,7 @@ final class SpaceProvisioner: ObservableObject {
 
     /// Gives the k-th desktop of a display that display's k-th default name and
     /// style; returns how many were changed. Names/styles already set are kept
-    /// unless Overwrite is on.
+    /// unless Replace is on, which also takes back a style the list doesn't set.
     @discardableResult
     private func applyNames(_ entries: [DefaultSpace]) -> Int {
         var count = 0
@@ -86,8 +86,11 @@ final class SpaceProvisioner: ObservableObject {
                 store.rename(space, to: name)
                 changed = true
             }
-            if let style = entry.style, !style.isDefault,
-               store.style(for: space) == nil || (settings.overwriteNames && store.style(for: space) != style) {
+            // A default style (none set in the list) means the labels' own style.
+            let style = entry.style.flatMap { $0.isDefault ? nil : $0 }
+            let current = store.style(for: space)
+            if settings.overwriteNames ? (!name.isEmpty || style != nil) && current != style
+                                       : style != nil && current == nil {
                 store.setStyle(style, for: space)
                 changed = true
             }

@@ -19,7 +19,7 @@ Give every Space a name, and if you like a font, a color and a menu bar backgrou
 The menu bar shows where you are (on each display, with several), and its menu lists
 all your Spaces: click one to go there, or the pencil to rename it.
 
-![Two Spaces' names and colors in the menu bar, and every Space's name in Mission Control, fullscreen apps included](docs/images/names.png)
+![Every Space's name on its Mission Control thumbnail, fullscreen apps included](docs/images/names.png)
 
 Set up a list of default names per display in Settings › Spaces, and AltSpaces adds the
 desktops you're missing and names them in order, now or each time it starts.
@@ -29,7 +29,7 @@ desktops you're missing and names them in order, now or each time it starts.
 The Space's name shows in large type on its wallpaper, so you know where you are at a
 glance. As you arrive on a Space its name also flashes briefly over your windows.
 
-![Switching Spaces: the name flashes over the screen, then stays faintly on the wallpaper](docs/images/label.gif)
+![Switching Spaces: the name flashes over your windows as you arrive](docs/images/label.gif)
 
 Both labels can be turned off, and their size, opacity, weight and position changed in
 Settings › Labels.

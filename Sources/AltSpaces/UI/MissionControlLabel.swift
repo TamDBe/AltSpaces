@@ -1923,11 +1923,7 @@ private struct ThumbnailName: View {
 
     var body: some View {
         let height = item.rect.height
-        let y: CGFloat = switch settings.desktopPosition {
-        case .upperThird: height / 6
-        case .center: height / 2
-        case .lowerThird: height * 5 / 6
-        }
+        let y = height * settings.desktopPosition.yFraction
         Text(item.name)
             .font((item.style ?? SpaceStyle()).font(size: height * settings.desktopSize, weight: settings.desktopWeight.fontWeight))
             .foregroundStyle(item.style?.nsColor.map(Color.init(nsColor:)) ?? settings.color)

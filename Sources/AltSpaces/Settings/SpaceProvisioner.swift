@@ -34,7 +34,10 @@ final class SpaceProvisioner: ObservableObject {
         defer { isRunning = false }
 
         monitor.refresh()
-        let missing = plan(entries).missing
+        var desktops = orderedDesktops()
+        var plan = makePlan(entries, desktops: desktops)
+        let missing = plan.missing
+        var incomplete = false
         if !missing.isEmpty {
             guard Accessibility.isTrusted else {
                 report("Can't add Spaces: AltSpaces needs Accessibility access (System Settings → Privacy & Security → Accessibility).")
@@ -45,58 +48,27 @@ final class SpaceProvisioner: ObservableObject {
             let added = await addSpaces(missing)
             try? await Task.sleep(for: .seconds(1))
             monitor.refresh()
-            if added < total {
-                applyNames(entries)
-                return // status already says why
-            }
+            desktops = orderedDesktops()
+            plan = makePlan(entries, desktops: desktops)
+            incomplete = added < total
         }
-        let named = applyNames(entries)
-        let absent = plan(entries).absent.map { "Display \($0)" }.formatted(.list(type: .and))
-        report("Done: \(desktops().count) desktop Spaces" + (named > 0 ? ", \(named) named." : ".")
+        let named = store.apply(entries, to: desktops, using: plan, overwrite: settings.overwriteNames)
+        if incomplete { return } // Keep the reason Mission Control stopped.
+        let absent = plan.absent.map { "Display \($0)" }.formatted(.list(type: .and))
+        report("Done: \(desktops.count) desktop Spaces" + (named > 0 ? ", \(named) named." : ".")
                + (absent.isEmpty ? "" : " Skipped the defaults for \(absent) (not connected)."))
     }
 
     /// All desktops in macOS's numbering, across displays.
-    private func desktops() -> [SpaceInfo] {
+    private func orderedDesktops() -> [SpaceInfo] {
         monitor.spaces
             .filter { $0.kind == .desktop }
             .sorted { $0.index < $1.index }
     }
 
-    private func plan(_ entries: [DefaultSpace]) -> DefaultSpacePlan {
-        DefaultSpacePlan(entries: entries.map(\.display), desktops: desktops().map(\.displayNumber),
+    private func makePlan(_ entries: [DefaultSpace], desktops: [SpaceInfo]) -> DefaultSpacePlan {
+        DefaultSpacePlan(entries: entries.map(\.display), desktops: desktops.map(\.displayNumber),
                          connected: Set(monitor.spaces.map(\.displayNumber)))
-    }
-
-    // MARK: Naming
-
-    /// Gives the k-th desktop of a display that display's k-th default name and
-    /// style; returns how many were changed. Names/styles already set are kept
-    /// unless Replace is on, which also takes back a style the list doesn't set.
-    @discardableResult
-    private func applyNames(_ entries: [DefaultSpace]) -> Int {
-        var count = 0
-        let desktops = desktops()
-        for pair in plan(entries).pairs {
-            let entry = entries[pair.entry], space = desktops[pair.desktop]
-            var changed = false
-            let name = entry.name.trimmingCharacters(in: .whitespaces)
-            let existing = store.profiles[space.uuid]?.name ?? ""
-            if !name.isEmpty, existing.isEmpty || (settings.overwriteNames && existing != name) {
-                store.rename(space, to: name)
-                changed = true
-            }
-            // A default style (none set in the list) means the labels' own style.
-            let style = entry.style.flatMap { $0.isDefault ? nil : $0 }
-            let current = store.style(for: space)
-            if settings.overwriteNames ? (!name.isEmpty || style != nil) && current != style
-                                       : style != nil && current == nil {
-                store.setStyle(style, for: space)
-                changed = true
-            }
-            if changed { count += 1 }
-        }
-        return count
     }
 
     // MARK: Mission Control automation
@@ -187,8 +159,11 @@ final class SpaceProvisioner: ObservableObject {
 
     /// macOS keeps at least one desktop on every display.
     func canClose(_ space: SpaceInfo) -> Bool {
-        space.kind == .fullscreen || (space.kind == .desktop
-            && monitor.spaces.filter { $0.kind == .desktop && $0.displayUUID == space.displayUUID }.count > 1)
+        if space.kind == .fullscreen { return true }
+        guard space.kind == .desktop else { return false }
+        return monitor.spaces.lazy
+            .filter { $0.kind == .desktop && $0.displayUUID == space.displayUUID }
+            .prefix(2).count == 2
     }
 
     /// Presses the Space's own close button in Mission Control, so macOS does

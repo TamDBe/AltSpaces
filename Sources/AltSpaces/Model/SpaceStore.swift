@@ -69,12 +69,13 @@ struct SpaceProfile: Codable, Hashable {
 final class SpaceStore: ObservableObject {
     @Published private(set) var profiles: [String: SpaceProfile] = [:]
 
+    static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("AltSpaces", isDirectory: true)
+
     private let fileURL: URL
 
     init(fileURL: URL? = nil) {
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("AltSpaces", isDirectory: true)
-        self.fileURL = fileURL ?? folder.appendingPathComponent("spaces.json")
+        self.fileURL = fileURL ?? Self.folder.appendingPathComponent("spaces.json")
         load()
     }
 
@@ -97,12 +98,43 @@ final class SpaceStore: ObservableObject {
         }
     }
 
-    func rename(_ space: SpaceInfo, to name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var profile = profiles[space.uuid] ?? SpaceProfile(name: "")
-        profile.name = trimmed
-        profiles[space.uuid] = profile
+    func update(_ space: SpaceInfo, name: String, style: SpaceStyle?) {
+        profiles[space.uuid] = SpaceProfile(
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            style: style?.isDefault == true ? nil : style
+        )
         save()
+    }
+
+    /// Apply a whole list as one published change and one atomic file write.
+    func apply(_ entries: [DefaultSpace], to desktops: [SpaceInfo], using plan: DefaultSpacePlan,
+               overwrite: Bool) -> Int {
+        var updated = profiles
+        var count = 0
+        for pair in plan.pairs {
+            let entry = entries[pair.entry]
+            let uuid = desktops[pair.desktop].uuid
+            let existing = updated[uuid] ?? SpaceProfile(name: "")
+            var profile = existing
+            let name = entry.name.trimmingCharacters(in: .whitespaces)
+            if !name.isEmpty, existing.name.isEmpty || overwrite {
+                profile.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let style = entry.style.flatMap { $0.isDefault ? nil : $0 }
+            // Replacing a named entry also restores its default style.
+            if overwrite ? (!name.isEmpty || style != nil) : existing.style == nil {
+                profile.style = style
+            }
+            if profile != existing {
+                updated[uuid] = profile
+                count += 1
+            }
+        }
+        if count > 0 {
+            profiles = updated
+            save()
+        }
+        return count
     }
 
     func style(for space: SpaceInfo) -> SpaceStyle? {
@@ -113,13 +145,6 @@ final class SpaceStore: ObservableObject {
     func menuBarBubble(for space: SpaceInfo) -> NSColor? {
         if let own = style(for: space)?.bubble { return SpaceStyle.nsColor(own) }
         return SettingsStore.shared.bubble
-    }
-
-    func setStyle(_ style: SpaceStyle?, for space: SpaceInfo) {
-        var profile = profiles[space.uuid] ?? SpaceProfile(name: "")
-        profile.style = (style?.isDefault ?? true) ? nil : style
-        profiles[space.uuid] = profile
-        save()
     }
 
     // MARK: - Persistence

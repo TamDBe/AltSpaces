@@ -15,14 +15,8 @@ struct MenuBarLabel: View {
             Image(nsImage: NSImage(size: size, flipped: false) { _ in true })
                 .accessibilityLabel(all.map { store.displayName(for: $0) }.joined(separator: ", "))
         } else if let current = monitor.shownCurrent, settings.menuBarStyle != .iconOnly {
-            let style = store.style(for: current)
-            if settings.tintMenuBar || style?.fontFamily != nil {
-                // The menu bar draws SwiftUI text as a monochrome template, so a
-                // colored (or custom-font) name has to be a non-template image.
-                Image(nsImage: Self.image(Self.text(for: current, store: store)))
-            } else {
-                Text(Self.title(for: current, store: store))
-            }
+            // Use a non-template image to preserve the name's color and font.
+            Image(nsImage: Self.image(Self.text(for: current, store: store)))
         } else {
             Image(nsImage: MenuBarIcon.image)
         }
@@ -42,7 +36,7 @@ struct MenuBarLabel: View {
         let style = store.style(for: space)
         return NSAttributedString(string: title(for: space, store: store), attributes: [
             .font: (style ?? SpaceStyle()).nsFont(base: NSFont.menuBarFont(ofSize: 0)),
-            .foregroundColor: settings.tintMenuBar ? (style?.nsColor ?? settings.nsColor) : NSColor.labelColor,
+            .foregroundColor: style?.nsColor ?? settings.nsColor,
         ])
     }
 

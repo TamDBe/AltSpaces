@@ -104,9 +104,11 @@ final class SpaceMonitor: ObservableObject {
         var desktopIndex = 0 // macOS numbers desktops across displays, not per display
         let displays = SkyLight.managedDisplaySpaces()
         let uuids = displays.map { $0["Display Identifier"] as? String ?? "Main" }
-        let main = Self.mainDisplayUUID()
+        let main = Displays.uuid(of: CGMainDisplayID()) ?? ""
+        let focused = displays.count > 1 ? Displays.uuid(of: NSScreen.main) : nil
         let numbered = Displays.numbered(uuids, main: main) { Displays.id(of: $0).map(CGDisplayBounds) }
         for (display, displayUUID) in zip(displays, uuids) {
+            let displayNumber = (numbered.firstIndex(of: displayUUID) ?? 0) + 1
             let currentDict = display["Current Space"] as? [String: Any]
             let currentID = (currentDict?["ManagedSpaceID"] as? NSNumber)?.uint64Value
                 ?? SkyLight.currentSpace(displayUUID: displayUUID)
@@ -122,14 +124,14 @@ final class SpaceMonitor: ObservableObject {
                     uuid: raw["uuid"] as? String ?? "space-\(id)",
                     kind: kind,
                     displayUUID: displayUUID,
-                    displayNumber: (numbered.firstIndex(of: displayUUID) ?? 0) + 1,
+                    displayNumber: displayNumber,
                     index: kind == .desktop ? desktopIndex : 0,
                     isCurrent: id == currentID,
                     appPIDs: kind == .fullscreen ? Self.appPIDs(raw) : []
                 )
                 result.append(info)
                 // Prefer the display that holds the key window as "the" current Space.
-                if info.isCurrent, active == nil || isMainDisplay(displayUUID) { active = info }
+                if info.isCurrent, active == nil || focused?.caseInsensitiveCompare(displayUUID) == .orderedSame { active = info }
             }
         }
 
@@ -151,14 +153,5 @@ final class SpaceMonitor: ObservableObject {
     func switchTo(_ space: SpaceInfo) {
         refresh()
         SpaceSwitcher.switchTo(space, in: spaces) { [weak self] in self?.snapshot().spaces ?? [] }
-    }
-
-    private static func mainDisplayUUID() -> String {
-        Displays.uuid(of: CGMainDisplayID()) ?? ""
-    }
-
-    /// The display with the key window.
-    private func isMainDisplay(_ displayUUID: String) -> Bool {
-        Displays.screen(NSScreen.main, is: displayUUID)
     }
 }

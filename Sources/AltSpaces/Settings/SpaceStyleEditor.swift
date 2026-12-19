@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Edits a Space's name and label style (font family, color, menu bar bubble). Used from the
-/// menu (pencil) and from Settings › Spaces (default entries).
+/// menu bar list (pencil) and from Settings › Spaces (default entries).
 struct SpaceStyleEditor: View {
     let title: String
     let placeholder: String
@@ -25,7 +25,11 @@ struct SpaceStyleEditor: View {
     }
 
     private static let families = SpaceStyle.availableFamilies
-    private static let swatches: [Color] = [.white, .black, .red, .orange, .yellow, .green, .mint, .teal, .blue, .indigo, .purple, .pink]
+    private static let swatches: [(name: String, color: Color)] = [
+        ("White", .white), ("Black", .black), ("Red", .red), ("Orange", .orange),
+        ("Yellow", .yellow), ("Green", .green), ("Mint", .mint), ("Teal", .teal),
+        ("Blue", .blue), ("Indigo", .indigo), ("Purple", .purple), ("Pink", .pink)
+    ]
 
     init(title: String, name: String, placeholder: String, style: SpaceStyle?,
          onDone: @escaping (String, SpaceStyle?) -> Void, onCancel: @escaping () -> Void) {
@@ -57,25 +61,26 @@ struct SpaceStyleEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).lineLimit(1)
 
             preview
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Name")
-                TextField(placeholder, text: $name).textFieldStyle(.roundedBorder)
+            LabeledContent("Name") {
+                TextField("Name", text: $name, prompt: Text(placeholder))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Font")
                     Spacer()
-                    Text(fontFamily ?? "System (SF Pro)").foregroundStyle(.secondary).lineLimit(1)
+                    Text(fontFamily ?? "System Font").foregroundStyle(.secondary).lineLimit(1)
                 }
                 TextField("Search fonts", text: $fontSearch).textFieldStyle(.roundedBorder)
                 ScrollViewReader { proxy in
                     List {
-                        fontRow(nil, label: "System (SF Pro)", font: .system(size: 13))
+                        fontRow(nil, label: "System Font", font: .system(size: 13))
                         ForEach(filteredFamilies, id: \.self) { family in
                             fontRow(family, label: family, font: .custom(family, size: 13))
                         }
@@ -99,7 +104,7 @@ struct SpaceStyleEditor: View {
                 swatchRow($color) { useCustomColor = true }
                     .opacity(useCustomColor ? 1 : 0.5)
                 // Always there, so nothing moves as this is switched.
-                Text("The label color from Settings › Labels.").font(.caption).foregroundStyle(.secondary)
+                Text("Uses the color in Settings › Labels.").font(.caption).foregroundStyle(.secondary)
                     .opacity(useCustomColor ? 0 : 1)
             }
 
@@ -115,14 +120,20 @@ struct SpaceStyleEditor: View {
                                   set: { if NSColor($0).alphaComponent < 0.01 { bubble = .none } else { bubbleColor = $0; bubble = .color } }),
                           allowsNone: true) {}
                     .opacity(bubble == .color ? 1 : 0.5)
-                Text(bubble == .standard ? "The background from Settings › General (\(settings.bubble == nil ? "none" : "on"))."
-                     : bubble == .none ? "No background behind the name." : " ")
+                Text(settings.bubble == nil ? "Default is transparent." : "Uses the background in Settings › General.")
                     .font(.caption).foregroundStyle(.secondary)
+                    .opacity(bubble == .standard ? 1 : 0)
             }
 
             HStack {
-                Button("Restore Defaults") { fontFamily = nil; useCustomColor = false; color = settings.color; bubble = .standard; bubbleColor = Self.standardBubble }
-                    .disabled(style == nil)
+                Button("Reset Style") {
+                    fontFamily = nil
+                    useCustomColor = false
+                    color = settings.color
+                    bubble = .standard
+                    bubbleColor = Self.standardBubble
+                }
+                .disabled(style == nil)
                 Spacer()
                 Button("Cancel", role: .cancel, action: onCancel).keyboardShortcut(.cancelAction)
                 Button("Done") { onDone(name, style) }.keyboardShortcut(.defaultAction)
@@ -134,11 +145,17 @@ struct SpaceStyleEditor: View {
 
     private func swatchRow(_ chosen: Binding<Color>, allowsNone: Bool = false, picked: @escaping () -> Void) -> some View {
         HStack(spacing: 6) {
-            ForEach(Array(Self.swatches.enumerated()), id: \.offset) { _, swatch in
-                Circle().fill(swatch)
-                    .overlay(Circle().strokeBorder(.separator))
-                    .frame(width: 18, height: 18)
-                    .onTapGesture { chosen.wrappedValue = swatch; picked() }
+            ForEach(Self.swatches, id: \.name) { swatch in
+                Button {
+                    chosen.wrappedValue = swatch.color
+                    picked()
+                } label: {
+                    Circle().fill(swatch.color)
+                        .overlay(Circle().strokeBorder(.separator))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(swatch.name)
             }
             Spacer()
             SystemColorWell(color: Binding(get: { chosen.wrappedValue }, set: { chosen.wrappedValue = $0; picked() }), allowsNone: allowsNone)
@@ -161,13 +178,18 @@ struct SpaceStyleEditor: View {
     }
 
     private func fontRow(_ family: String?, label: String, font: Font) -> some View {
-        HStack {
-            Text(label).font(font).lineLimit(1)
-            Spacer()
-            if fontFamily == family { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+        Button {
+            fontFamily = family
+        } label: {
+            HStack {
+                Text(label).font(font).lineLimit(1)
+                Spacer()
+                if fontFamily == family { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
-        .onTapGesture { fontFamily = family }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(fontFamily == family ? .isSelected : [])
         .id(family ?? "__system__")
     }
 }
@@ -187,8 +209,7 @@ enum SpaceStyleEditorWindow {
             placeholder: store.defaultName(for: space),
             style: store.style(for: space),
             onDone: { name, style in
-                store.rename(space, to: name)
-                store.setStyle(style, for: space)
+                store.update(space, name: name, style: style)
                 close()
             },
             onCancel: close)

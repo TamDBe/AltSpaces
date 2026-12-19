@@ -29,7 +29,7 @@ desktops you're missing and names them in order, now or each time it starts.
 The Space's name shows in large type on its wallpaper, so you know where you are at a
 glance. As you arrive on a Space its name also flashes briefly over your windows.
 
-![Switching Spaces: the name flashes over your windows as you arrive](docs/images/label.gif)
+![Switching through three Spaces: each name flashes over your windows as you arrive](docs/images/label.gif)
 
 Both labels can be turned off, and their size, opacity, weight and position changed in
 Settings › Labels.

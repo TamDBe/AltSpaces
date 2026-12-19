@@ -9,7 +9,7 @@ Press **⌥Tab** to open Mission Control with every Space's name on its thumbnai
 holding ⌥ and press Tab again to move to the next Space (⇧ or ← goes back, 1–9 jumps),
 then let go to switch. Esc cancels.
 
-![Option-Tab opens Mission Control with every Space named, then switches to the next one](docs/images/switcher.gif)
+![Option-Tab opens Mission Control with the next Space highlighted; another Tab moves on, and letting go switches](docs/images/switcher.gif)
 
 The shortcut can also be ⌥\` or ⌃⌥Tab.
 

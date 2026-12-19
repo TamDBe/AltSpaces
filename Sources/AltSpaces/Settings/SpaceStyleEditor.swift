@@ -306,3 +306,25 @@ private final class EmptyableColorWell: NSColorWell {
         }
     }
 }
+
+/// A dot for a Space's own name color, and a second one for its own menu bar
+/// background, when set.
+struct StyleDots: View {
+    let style: SpaceStyle?
+    let size: CGFloat
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let c = style?.nsColor { dot(c, Circle(), help: "Name color") }
+            // Rounded like the menu bar bubble, so it reads apart from the name color.
+            if let b = style?.bubble, let c = SpaceStyle.nsColor(b) {
+                dot(c, RoundedRectangle(cornerRadius: size * 0.3), help: "Menu bar background")
+            }
+        }
+    }
+
+    private func dot(_ color: NSColor, _ shape: some InsettableShape, help: String) -> some View {
+        shape.fill(Color(nsColor: color)).overlay(shape.strokeBorder(.separator))
+            .frame(width: size, height: size).help(help)
+    }
+}

@@ -89,9 +89,7 @@ struct MenuView: View {
                 .foregroundStyle(space.isCurrent ? Color.accentColor : .secondary)
             Text(store.displayName(for: space))
                 .font((store.style(for: space) ?? SpaceStyle()).font(size: 13, weight: space.isCurrent ? .semibold : .regular))
-            if let c = store.style(for: space)?.nsColor {
-                Circle().fill(Color(nsColor: c)).overlay(Circle().strokeBorder(.separator)).frame(width: 8, height: 8)
-            }
+            StyleDots(style: store.style(for: space), size: 8)
             Spacer()
             closeButton(space)
             // Fullscreen apps have no hotkey, but keep the columns lined up.

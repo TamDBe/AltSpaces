@@ -266,9 +266,7 @@ struct DefaultSpacesList: View {
                     .foregroundStyle(selected ? Color.white : Color.primary)
                     .lineLimit(1)
             }
-            if let c = entry.style?.nsColor {
-                Circle().fill(Color(nsColor: c)).overlay(Circle().strokeBorder(.separator)).frame(width: 10, height: 10)
-            }
+            StyleDots(style: entry.style, size: 10)
             Spacer()
             displayPicker(entry, selected: selected)
             Button { selection = entry.id; editing = entry } label: {

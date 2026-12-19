@@ -149,14 +149,23 @@ private struct CreateDefaultSpacesButton: View {
     let closeMenu: () -> Void
 
     var body: some View {
-        HStack {
-            Button("Create Default Spaces") {
-                closeMenu() // it works through Mission Control
-                Task { await provisioner.run() }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button("Create Default Spaces") {
+                    closeMenu() // it works through Mission Control
+                    Task { await provisioner.run() }
+                }
+                .disabled(provisioner.isRunning || settings.defaultSpaces.isEmpty)
+                .help(settings.defaultSpaces.isEmpty ? "Add some in Settings › Spaces" : "Adds and names the Spaces listed in Settings › Spaces")
+                if provisioner.isRunning { ProgressView().controlSize(.small) }
             }
-            .disabled(provisioner.isRunning || settings.defaultSpaces.isEmpty)
-            .help(settings.defaultSpaces.isEmpty ? "Add some in Settings › Spaces" : "Adds and names the Spaces listed in Settings › Spaces")
-            if provisioner.isRunning { ProgressView().controlSize(.small) }
+            // The menu closes while it runs: the outcome is here when it opens again.
+            if !provisioner.isRunning, !provisioner.status.isEmpty {
+                Text(provisioner.status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.top, 4)
     }

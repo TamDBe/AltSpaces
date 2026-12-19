@@ -23,6 +23,7 @@ permissions:
 concurrency:
   group: release
   cancel-in-progress: false
+  queue: max # keep every waiting release, in order (by default a newer one replaces it)
 
 jobs:
   version:
@@ -43,8 +44,15 @@ jobs:
             echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git tag --points-at HEAD | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "This commit is already tagged; that tag's own run releases it."
+          EXISTING="$(git tag --points-at HEAD --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found { print; found = 1 }')"
+          if [ -n "$EXISTING" ]; then
+            # Re-run after a failed build: the tag is pushed but never released.
+            if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ] && ! gh release view "$EXISTING" >/dev/null 2>&1; then
+              echo "Resuming release $EXISTING"
+              echo "version=$EXISTING" >> "$GITHUB_OUTPUT"
+            else
+              echo "This commit is already tagged as $EXISTING; that tag's own run releases it."
+            fi
             exit 0
           fi
           LAST="$(git tag --list 'v*.*.*' --sort=-v:refname | head -1)"

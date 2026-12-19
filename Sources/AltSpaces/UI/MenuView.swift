@@ -29,6 +29,7 @@ struct MenuView: View {
                         spaceRow(space)
                     }
                 }
+                CreateDefaultSpacesButton(provisioner: state.provisioner) { dismiss() }
             }
 
             Divider()
@@ -138,5 +139,34 @@ struct MenuView: View {
             Text(title).font(.caption).foregroundStyle(.secondary).textCase(.uppercase)
             content()
         }
+    }
+}
+
+/// Adds and names the Spaces from Settings › Spaces, like Create Spaces Now there.
+private struct CreateDefaultSpacesButton: View {
+    @ObservedObject var provisioner: SpaceProvisioner
+    @ObservedObject private var settings = SettingsStore.shared
+    let closeMenu: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button("Create Default Spaces") {
+                    closeMenu() // it works through Mission Control
+                    Task { await provisioner.run() }
+                }
+                .disabled(provisioner.isRunning || settings.defaultSpaces.isEmpty)
+                .help(settings.defaultSpaces.isEmpty ? "Add some in Settings › Spaces" : "Adds and names the Spaces listed in Settings › Spaces")
+                if provisioner.isRunning { ProgressView().controlSize(.small) }
+            }
+            // The menu closes while it runs: the outcome is here when it opens again.
+            if !provisioner.isRunning, !provisioner.status.isEmpty {
+                Text(provisioner.status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, 4)
     }
 }

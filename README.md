@@ -44,7 +44,8 @@ brew install --cask tamdbe/tap/altspaces
 ```
 
 AltSpaces updates itself ("Check for Updates…" in its menu). It needs macOS 14 Sonoma or
-later and was developed on macOS 26 Tahoe.
+later. It's tested on macOS 26 Tahoe only: on Sonoma and Sequoia it should run, but the names
+in Mission Control may sit or animate slightly off, since that is tuned to Tahoe.
 
 **Accessibility access** is needed for the Space Switcher, names in Mission Control and
 adding or closing Spaces. The menu bar names and desktop labels work without it.

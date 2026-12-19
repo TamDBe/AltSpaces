@@ -13,10 +13,12 @@ struct DefaultSpacePlan {
     /// - desktops: the display number of each desktop, in macOS's order.
     /// - connected: the display numbers there are.
     init(entries: [Int], desktops: [Int], connected: Set<Int>) {
-        for display in Set(entries).sorted() {
+        let requests = Dictionary(grouping: entries.indices) { entries[$0] }
+        let available = Dictionary(grouping: desktops.indices) { desktops[$0] }
+        for display in requests.keys.sorted() {
             guard connected.contains(display) else { absent.append(display); continue }
-            let wanted = entries.indices.filter { entries[$0] == display }
-            let existing = desktops.indices.filter { desktops[$0] == display }
+            let wanted = requests[display, default: []]
+            let existing = available[display, default: []]
             pairs += zip(wanted, existing).map { (entry: $0, desktop: $1) }
             if wanted.count > existing.count { missing[display] = wanted.count - existing.count }
         }

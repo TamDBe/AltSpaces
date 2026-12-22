@@ -206,7 +206,7 @@ struct LabelsSettingsTab: View {
 
     @ViewBuilder
     private var appearance: some View {
-        Section("Label Text") {
+        Section {
             LabeledContent("Text color") {
                 HStack(alignment: .center) {
                     if settings.labelColor == nil {
@@ -224,6 +224,10 @@ struct LabelsSettingsTab: View {
                 ForEach(SettingsStore.LabelPosition.allCases) { Text($0.title).tag($0) }
             }
             Toggle("Text shadow", isOn: $settings.textShadow)
+        } header: {
+            Text("Label Text")
+        } footer: {
+            Footnote("Automatic uses the macOS text color in the menu bar and white for desktop, flash, and Mission Control labels. A Space’s custom color takes precedence.")
         }
     }
 

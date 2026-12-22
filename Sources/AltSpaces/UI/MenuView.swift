@@ -18,6 +18,12 @@ struct MenuView: View {
                     .foregroundStyle(.orange)
             }
 
+            if let error = store.readError ?? store.writeError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             VStack(alignment: .leading, spacing: 6) {
                 let groups = displays
                 if !settings.menuShowsNumbers || groups.isEmpty {
@@ -46,7 +52,7 @@ struct MenuView: View {
             Divider()
 
             if !state.accessibilityTrusted {
-                Button("Allow Accessibility Access…") { Accessibility.requestIfNeeded() }
+                Button("Allow Accessibility Access…") { Accessibility.explainIfNeeded() }
                     .help("Needed for the names in Mission Control, the Space Switcher, and adding or closing Spaces")
             }
             if updater.isEnabled {
@@ -93,17 +99,30 @@ struct MenuView: View {
         let style = store.style(for: space) ?? SpaceStyle()
         let name = store.displayName(for: space)
         return HStack {
-            Image(systemName: space.isCurrent ? "circle.fill" : "circle")
-                .font(.system(size: 8))
-                .foregroundStyle(space.isCurrent ? Color.accentColor : .secondary)
-            Text(name)
-                .font(style.font(size: 13, weight: space.isCurrent ? .semibold : .regular))
-            StyleDots(style: style, size: 8)
-            Spacer()
+            Button {
+                dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    if Accessibility.isTrusted { monitor.switchTo(space) } else { Accessibility.explainIfNeeded() }
+                }
+            } label: {
+                HStack {
+                    Image(systemName: space.isCurrent ? "circle.fill" : "circle")
+                        .font(.system(size: 8))
+                        .foregroundStyle(space.isCurrent ? Color.accentColor : .secondary)
+                    Text(name)
+                        .font(style.font(size: 13, weight: space.isCurrent ? .semibold : .regular))
+                    StyleDots(style: style, size: 8)
+                    Spacer()
+                    Text(SpaceSwitcher.desktopShortcutHint(for: space) ?? "")
+                        .foregroundStyle(.tertiary)
+                        .font(.caption)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Switch to \(name)")
+            .accessibilityAddTraits(space.isCurrent ? .isSelected : [])
             closeButton(space)
-            // Fullscreen apps have no hotkey, but keep the columns lined up.
-            Text(space.kind == .desktop ? "⌃\(space.index)" : "").foregroundStyle(.tertiary).font(.caption)
-                .frame(minWidth: 22, alignment: .trailing)
             Button {
                 SpaceStyleEditorWindow.show(for: space, store: store)
             } label: { Image(systemName: "pencil") }
@@ -115,10 +134,7 @@ struct MenuView: View {
         .onHover { inside in
             if inside { hoveredSpace = space.id } else if hoveredSpace == space.id { hoveredSpace = nil }
         }
-        .onTapGesture {
-            dismiss() // close the menu first so the shortcut reaches the system
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { monitor.switchTo(space) }
-        }
+
     }
 
     /// Shows while the pointer is over the row, like Mission Control's. It

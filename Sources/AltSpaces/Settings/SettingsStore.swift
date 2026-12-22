@@ -83,7 +83,7 @@ final class SettingsStore: ObservableObject {
     // MARK: Defaults
 
     enum Defaults {
-        static let menuBarBubbleColor: [Double] = [0, 0, 0, 0] // no color
+        static let menuBarBubbleColor: [Double] = [0.16, 0.17, 0.20, 1]
         static let textShadow = true
 
         static let showDesktopLabel = true
@@ -179,7 +179,7 @@ final class SettingsStore: ObservableObject {
         labelColor = (d.array(forKey: "labelColor") as? [Double]).flatMap { $0.count == 4 ? $0 : nil }
         // The background color had a switch of its own: off is no color now.
         if let on = d.object(forKey: "menuBarBubble") as? Bool {
-            if !on { d.removeObject(forKey: "menuBarBubbleColor") }
+            if !on { d.set([0.0, 0.0, 0.0, 0.0], forKey: "menuBarBubbleColor") }
             d.removeObject(forKey: "menuBarBubble")
         }
         menuBarBubbleColor = (d.array(forKey: "menuBarBubbleColor") as? [Double]).flatMap { $0.count == 4 ? $0 : nil } ?? Defaults.menuBarBubbleColor

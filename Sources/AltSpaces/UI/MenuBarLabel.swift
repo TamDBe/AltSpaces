@@ -15,7 +15,7 @@ struct MenuBarLabel: View {
             Image(nsImage: NSImage(size: size, flipped: false) { _ in true })
                 .accessibilityLabel(all.map { store.displayName(for: $0) }.joined(separator: ", "))
         } else if let current = monitor.current, settings.menuBarStyle != .iconOnly {
-            let usesSystemColor = store.style(for: current)?.nsColor == nil && settings.labelColor == nil
+            let usesSystemColor = store.style(for: current)?.nsColor == nil && settings.labelColor == nil && store.menuBarBubble(for: current) == nil
             Image(nsImage: Self.image(Self.text(for: current, store: store), isTemplate: usesSystemColor))
         } else {
             Image(nsImage: MenuBarIcon.image)
@@ -36,7 +36,7 @@ struct MenuBarLabel: View {
         let style = store.style(for: space)
         return NSAttributedString(string: title(for: space, store: store), attributes: [
             .font: (style ?? SpaceStyle()).nsFont(base: NSFont.menuBarFont(ofSize: 0)),
-            .foregroundColor: style?.nsColor ?? settings.labelColor.flatMap(SpaceStyle.nsColor) ?? .labelColor,
+            .foregroundColor: style?.nsColor ?? settings.labelColor.flatMap(SpaceStyle.nsColor) ?? (store.menuBarBubble(for: space) == nil ? .labelColor : .white),
         ])
     }
 

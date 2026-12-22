@@ -1,88 +1,39 @@
-# Builds, signs, notarizes and publishes a release.
-#
-# Every merge into main is released automatically: the last number of the
-# latest version tag goes up (v0.1.0 -> v0.1.1). Label the merged pull request
-# "minor" (v0.1.1 -> v0.2.0) or "major" (-> v1.0.0) for a bigger step. Changes
-# to the README or docs/ alone release nothing.
-#
-# A version tag pushed by hand is released as it is:
-#   git tag v0.2.0 && git push origin v0.2.0
-# The secrets it needs are listed in docs/RELEASING.md.
 name: Release
 
 on:
   push:
-    branches: [main]
     tags: ["v*.*.*"]
-    paths-ignore: ["README.md", "docs/**"]
 
 permissions:
-  contents: write # push the tag, create the release and upload its files
-  pull-requests: read # read the merged pull request's labels
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
-  queue: max # keep every waiting release, in order (by default a newer one replaces it)
+  queue: max
 
 jobs:
-  version:
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.next.outputs.version }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Pick the version, and tag it for a merge into main
-        id: next
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          EXISTING="$(git tag --points-at HEAD --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found { print; found = 1 }')"
-          if [ -n "$EXISTING" ]; then
-            # Re-run after a failed build: the tag is pushed but never released.
-            if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ] && ! gh release view "$EXISTING" >/dev/null 2>&1; then
-              echo "Resuming release $EXISTING"
-              echo "version=$EXISTING" >> "$GITHUB_OUTPUT"
-            else
-              echo "This commit is already tagged as $EXISTING; that tag's own run releases it."
-            fi
-            exit 0
-          fi
-          LAST="$(git tag --list 'v*.*.*' --sort=-v:refname | head -1)"
-          IFS=. read -r MAJOR MINOR PATCH <<< "${LAST:-v0.0.0}"
-          MAJOR="${MAJOR#v}"
-          LABELS="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].labels[].name' 2>/dev/null || true)"
-          if grep -qx major <<< "$LABELS"; then
-            NEXT="v$((MAJOR + 1)).0.0"
-          elif grep -qx minor <<< "$LABELS"; then
-            NEXT="v$MAJOR.$((MINOR + 1)).0"
-          else
-            NEXT="v$MAJOR.$MINOR.$((PATCH + 1))"
-          fi
-          echo "Releasing $NEXT (after ${LAST:-no tag})"
-          git tag "$NEXT"
-          git push origin "$NEXT"
-          echo "version=$NEXT" >> "$GITHUB_OUTPUT"
+  test:
+    uses: ./.github/workflows/tests.yml
 
   release:
-    needs: version
-    if: needs.version.outputs.version != ''
+    needs: test
     runs-on: macos-26
     timeout-minutes: 60
+    permissions:
+      contents: write
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      VERSION: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.version.outputs.version }}
           fetch-depth: 0 # the build number is the commit count
+
+      - name: Validate version and release notes
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor HEAD origin/main
+          test -s "docs/releases/$VERSION.md"
 
       - name: Import the Developer ID certificate
         env:
@@ -123,7 +74,7 @@ jobs:
         run: |
           gh release create "$VERSION" \
             --title "AltSpaces ${VERSION#v}" \
-            --generate-notes \
+            --notes-file "docs/releases/$VERSION.md" \
             --verify-tag \
             dist/AltSpaces-*.dmg dist/AltSpaces-*.zip dist/appcast.xml
 

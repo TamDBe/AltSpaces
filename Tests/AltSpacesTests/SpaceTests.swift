@@ -43,6 +43,35 @@ final class SpaceTests: XCTestCase {
     }
 
     @MainActor
+    func testUnreadableStorePreservesOriginalBytesForSingleAndBatchEdits() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let original = Data(#"{"valid":{"name":"Keep me"},"damaged":"#.utf8)
+        try original.write(to: file)
+
+        let store = SpaceStore(fileURL: file)
+        XCTAssertNotNil(store.readError)
+        let space = desktop(1)
+        let plan = DefaultSpacePlan(entries: [1], desktops: [1], connected: [1])
+        XCTAssertFalse(store.update(space, name: "Rename", style: nil))
+        XCTAssertEqual(store.apply([DefaultSpace(name: "Default")], to: [space], using: plan, overwrite: true), 0)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertTrue(store.profiles.isEmpty)
+    }
+
+    @MainActor
+    func testFailedWriteDoesNotPublishUnsavedNames() async throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let store = SpaceStore(fileURL: parent.appendingPathComponent("spaces.json"))
+        try Data().write(to: parent)
+
+        XCTAssertFalse(store.update(desktop(1), name: "Unsaved", style: nil))
+        XCTAssertNotNil(store.writeError)
+        XCTAssertTrue(store.profiles.isEmpty)
+    }
+
+    @MainActor
     func testBatchPreservesCustomizationsUntilOverwriteAndPublishesOnce() async {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

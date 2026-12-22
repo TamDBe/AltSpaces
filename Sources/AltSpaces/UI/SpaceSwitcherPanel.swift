@@ -87,6 +87,10 @@ final class SpaceSwitcherController {
     func missionControlDidClose() { endSession() }
 
     private func hotKey(_ id: UInt32) {
+        guard Accessibility.isTrusted else {
+            Accessibility.explainIfNeeded()
+            return
+        }
         let open = isMissionControlOpen()
         switch id {
         case 1, 2:
@@ -119,8 +123,15 @@ final class SpaceSwitcherController {
     private func stepWhenShown(since start: CFTimeInterval) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.pollTimer != nil, let bar = self.bar, !bar.hasHighlight,
-                      CACurrentMediaTime() - start < 2 else { self?.switchWhenShown = false; return }
+                guard let self, self.pollTimer != nil, let bar = self.bar else { return }
+                if bar.hasHighlight { self.switchWhenShown = false; return }
+                guard CACurrentMediaTime() - start < 2 else {
+                    Self.log.error("Mission Control did not expose Space thumbnails in time")
+                    NSSound.beep()
+                    self.endSession()
+                    if self.isMissionControlOpen() { self.startPolling() }
+                    return
+                }
                 guard bar.knowsCurrent else { self.stepWhenShown(since: start); return }
                 bar.stepHighlight(1)
                 if self.switchWhenShown {

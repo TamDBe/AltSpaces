@@ -4,7 +4,7 @@ Alt+Tab, but for macOS Spaces. Flip between desktops with **⌥ Tab** and give e
 
 ## Install
 
-[Download the latest release](https://github.com/TamDBe/AltSpaces/releases/latest) or run `brew install --cask tamdbe/tap/altspaces`. Requires macOS 14 or later. To enable switching and Mission Control names, open the AltSpaces menu and choose **Allow Accessibility Access…**.
+[Download the latest release](https://github.com/TamDBe/AltSpaces/releases/latest) or run `brew install --cask tamdbe/tap/altspaces`. Requires macOS 14 or later. On first launch, follow the Accessibility instructions to enable switching and Mission Control names. You can also choose **Allow Accessibility Access…** from the AltSpaces menu.
 
 ## 1. Space Switcher
 
@@ -29,3 +29,7 @@ Keep track of your spaces as you swipe through them. Turn on **Show Desktop Labe
 - **⌥ Tab does nothing.** In **Settings → Switcher**, turn on **Space Switcher** and check the selected shortcut. If the AltSpaces menu shows **Allow Accessibility Access…**, select it and enable AltSpaces in macOS System Settings.
 - **Names are missing in Mission Control.** Check Accessibility access and turn on **Show Space names in Mission Control** in **Settings → Switcher**. For full-screen apps, also turn on **Show full-screen app names**.
 - **Mission Control names look slightly out of place.** Label placement was tested on macOS 26 Tahoe and may be slightly off on macOS 14 Sonoma or macOS 15 Sequoia. You can still use **Show Desktop Label** to see the current Space’s name.
+
+## Project information
+
+[Privacy](docs/PRIVACY.md) · [Report a bug](https://github.com/TamDBe/AltSpaces/issues/new?template=bug_report.md) · [MIT License](LICENSE)

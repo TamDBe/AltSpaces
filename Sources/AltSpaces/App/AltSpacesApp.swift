@@ -6,7 +6,10 @@ struct AltSpacesApp: App {
     @StateObject private var updater = Updater.shared
 
     init() {
-        Task { @MainActor in ApplicationsMover.offerIfNeeded() }
+        Task { @MainActor in
+            ApplicationsMover.offerIfNeeded()
+            Accessibility.explainOnFirstLaunch()
+        }
     }
 
     var body: some Scene {

@@ -55,7 +55,6 @@ final class AppState: ObservableObject {
         missionControlLabel.start()
         menuBarRightClick.start()
         menuBarToolTip.start()
-        monitor.ignoresSlides = { [weak self] in self?.missionControlLabel.isOpen ?? false }
         spaceSwitcher.isMissionControlOpen = { [weak self] in self?.missionControlLabel.isOpen ?? false }
         spaceSwitcher.willOpen = { [weak self] in self?.monitor.refresh() } // which display has focus
         missionControlLabel.didOpen = { [weak self] in

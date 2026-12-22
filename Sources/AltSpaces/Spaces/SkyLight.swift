@@ -92,20 +92,6 @@ enum SkyLight {
         return result.map { $0.uint64Value }
     }
 
-    // Hands back the transform, and is also given room for it (as tried on macOS 26).
-    private typealias SpaceTransformFn = @convention(c) (ConnectionID, SpaceID, UnsafeMutablePointer<CGAffineTransform>) -> CGAffineTransform
-    private static let spaceTransformFn = symbol("SLSSpaceGetTransform", as: SpaceTransformFn.self)
-    static var canReadSpaceOffsets: Bool { spaceTransformFn != nil }
-
-    /// How far a Space is moved sideways right now: 0 at rest, in points while
-    /// sliding between Spaces.
-    /// `connection`: read on the main thread (asking for it elsewhere can crash).
-    static func offset(of space: SpaceID, connection: ConnectionID) -> CGFloat {
-        guard let spaceTransformFn else { return 0 }
-        var room = CGAffineTransform.identity
-        return spaceTransformFn(connection, space, &room).tx
-    }
-
     // MARK: - Writes
 
     /// Moves AltSpaces' own window to a Space without visiting it. (Checked on

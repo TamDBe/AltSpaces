@@ -21,7 +21,6 @@ final class MenuBarNames {
         self.store = store
         ClickHighlight.tuck(when: { Self.bubbleCovers(NSEvent.mouseLocation) })
         monitor.$spaces.map { _ in }
-            .merge(with: monitor.$heading.map { _ in })
             .merge(with: store.$profiles.map { _ in }, SettingsStore.shared.objectWillChange.map { _ in })
             .receive(on: RunLoop.main) // after the new values are stored
             .sink { [weak self] in self?.update() }
@@ -54,7 +53,7 @@ final class MenuBarNames {
     }
 
     private func update() {
-        let current = Self.perDisplay(monitor.shownSpaces)
+        let current = Self.perDisplay(monitor.spaces)
         for window in NSApp.windows where Self.isMenuBarCopy(window) {
             guard let content = window.contentView else { continue }
             MenuBarToolTip.set(on: window)
@@ -63,8 +62,8 @@ final class MenuBarNames {
             let found = current?.first { $0.displayUUID.caseInsensitiveCompare(display) == .orderedSame }
             // Between displays: keep the name it has rather than show another's.
             if current != nil, found == nil, old?.text != nil { continue }
-            let own = current == nil ? nil : found ?? monitor.shownCurrent
-            let space = own ?? (SettingsStore.shared.menuBarStyle == .iconOnly ? nil : monitor.shownCurrent)
+            let own = current == nil ? nil : found ?? monitor.current
+            let space = own ?? (SettingsStore.shared.menuBarStyle == .iconOnly ? nil : monitor.current)
             let bubble = space.flatMap(store.menuBarBubble)
             let text = own.map { MenuBarLabel.text(for: $0, store: store) }
             if let view = old, (view.text == nil) != (text == nil) || (text == nil && bubble == nil) {

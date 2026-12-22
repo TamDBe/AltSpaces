@@ -2,6 +2,7 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
@@ -19,34 +20,88 @@ concurrency:
   queue: max
 
 jobs:
-  test:
-    uses: ./.github/workflows/tests.yml
-
-  release:
-    needs: test
+  version:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
     permissions:
-      contents: write
-    env:
-      VERSION: ${{ inputs.version || github.ref_name }}
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.select.outputs.version }}
+      previous: ${{ steps.select.outputs.previous }}
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0 # the build number is the commit count
-
-      - name: Validate version and release notes
+          fetch-depth: 0
+      - name: Select the release version
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.version || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
-          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           git merge-base --is-ancestor HEAD origin/main
-          test -s "docs/releases/$VERSION.md"
+          VERSIONS="$(git tag --sort=-version:refname | awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/')"
+          PREVIOUS="$(awk -v version="$REQUESTED_VERSION" '$0 != version && !found { print; found = 1 }' <<< "$VERSIONS")"
+          VERSION="$REQUESTED_VERSION"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ]; then
+            # Use the merged PR's source branch even for squash and rebase merges.
+            BRANCH="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+              jq -rs --arg commit "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+                add | map(select(.merged_at != null and .merge_commit_sha == $commit
+                  and .base.ref == "main" and .base.repo.full_name == $repo)) | first | .head.ref // empty')"
+            if [ -z "$BRANCH" ]; then
+              echo "This update to main does not match a merged pull request."
+              exit 0
+            fi
+            EXISTING="$(git tag --points-at HEAD --sort=-version:refname |
+              awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ && !found { print; found = 1 }')"
+            if [ -n "$EXISTING" ]; then
+              VERSION="$EXISTING"
+              PREVIOUS="$(awk -v version="$VERSION" '$0 != version && !found { print; found = 1 }' <<< "$VERSIONS")"
+            else
+              if [ -n "$PREVIOUS" ] && ! git merge-base --is-ancestor "$PREVIOUS^{commit}" HEAD; then
+                echo "::error::The latest release is not an ancestor of this merge."
+                exit 1
+              fi
+              IFS=. read -r MAJOR MINOR PATCH <<< "${PREVIOUS#v}"
+              MAJOR="${MAJOR:-0}"
+              MINOR="${MINOR:-0}"
+              PATCH="${PATCH:-0}"
+              case "$BRANCH" in
+                release/major|release/major/*) VERSION="v$((MAJOR + 1)).0.0" ;;
+                release/minor|release/minor/*) VERSION="v$MAJOR.$((MINOR + 1)).0" ;;
+                *) VERSION="v$MAJOR.$MINOR.$((PATCH + 1))" ;;
+              esac
+            fi
+          fi
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           if TAG_COMMIT="$(git rev-parse -q --verify "refs/tags/$VERSION^{commit}")"; then
             if [ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]; then
               echo "::error::$VERSION already points to another commit."
               exit 1
             fi
           fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "previous=$PREVIOUS" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    if: needs.version.outputs.version != ''
+    uses: ./.github/workflows/tests.yml
+
+  release:
+    needs: [version, test]
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PREVIOUS_VERSION: ${{ needs.version.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the build number is the commit count
 
       - name: Import the Developer ID certificate
         env:
@@ -84,7 +139,6 @@ jobs:
       # GITHUB_TOKEN pushes don't trigger another workflow run. Publish below
       # from the same run and from the commit that passed the test jobs.
       - name: Create and push the version tag
-        if: github.event_name == 'workflow_dispatch'
         run: |
           if ! git show-ref --verify --quiet "refs/tags/$VERSION"; then
             git tag "$VERSION" HEAD
@@ -95,9 +149,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            exit 0
+          fi
+          NOTES="docs/releases/$VERSION.md"
+          if [ ! -s "$NOTES" ]; then
+            NOTES="$RUNNER_TEMP/release-notes.md"
+            CHANGES="https://github.com/$GITHUB_REPOSITORY/commits/$VERSION"
+            if [ -n "$PREVIOUS_VERSION" ]; then
+              CHANGES="https://github.com/$GITHUB_REPOSITORY/compare/$PREVIOUS_VERSION...$VERSION"
+            fi
+            printf 'AltSpaces %s is available. [View the changes](%s).\n' "${VERSION#v}" "$CHANGES" > "$NOTES"
+          fi
           gh release create "$VERSION" \
             --title "AltSpaces ${VERSION#v}" \
-            --notes-file "docs/releases/$VERSION.md" \
+            --notes-file "$NOTES" \
             --verify-tag \
             dist/AltSpaces-*.dmg dist/AltSpaces-*.zip dist/appcast.xml
 
@@ -119,6 +185,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Casks/altspaces.rb
+          if git diff --cached --quiet; then exit 0; fi
           git commit -m "altspaces ${VERSION#v}"
           git push
 

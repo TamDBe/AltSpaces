@@ -1,6 +1,6 @@
 # Releasing AltSpaces
 
-Branch pushes and pull requests from forks run the Swift tests on macOS 26 and 27. The release workflow runs the same tests before signing, notarizing and publishing. Add user-facing release notes at `docs/releases/<tag>.md` before starting a release.
+Branch pushes and pull requests from forks run the Swift tests on macOS 26 and 27. The release workflow runs the same tests before signing, notarizing and publishing. Add user-facing release notes at `docs/releases/<tag>.md`. Releases without custom notes link to the changes since the previous version.
 
 ## v1.0.0 acceptance checks
 
@@ -17,9 +17,17 @@ Record the macOS build, Mac model, display configuration and results. Run the UI
 
 ## Publish
 
-After acceptance and merge to `main`, open **Actions → Release → Run workflow**, select `main` and enter the version, for example `v1.0.0`. After the tests and signed build succeed, the workflow tags the tested commit and publishes the disk image, update ZIP and appcast to GitHub Releases. Its Homebrew step updates the tap when configured.
+After acceptance, merge a pull request into `main`. Every pull request merged into `main` triggers a release once its tests and signed build pass. The workflow selects the version from the PR’s source branch and the latest version tag.
 
-Pushing a version tag manually also works. The tag must point to a commit from `main` with release notes for that version.
+| Source branch | Bump from v1.2.3 |
+| --- | --- |
+| `release/major` or `release/major/<name>` | v2.0.0 |
+| `release/minor` or `release/minor/<name>` | v1.3.0 |
+| Any other branch | v1.2.4 |
+
+Use `release/major/ga` for the v1.0.0 pull request while the current releases are on v0.x. The workflow tags the tested commit and publishes the disk image, update ZIP and appcast to GitHub Releases. Its Homebrew step updates the tap when configured.
+
+For an explicit version, choose **Actions → Release → Run workflow** on `main`, or push a version tag pointing to a commit from `main`.
 
 Configure `DEVELOPER_ID_P12_BASE64` and `DEVELOPER_ID_P12_PASSWORD` for signing, `NOTARY_KEY_P8_BASE64`, `NOTARY_KEY_ID` and `NOTARY_ISSUER` for notarization, and `SPARKLE_PRIVATE_KEY` for Sparkle update signing. `HOMEBREW_TAP_TOKEN` is optional. Preserve the signing identities across releases so updates and permissions continue to work.
 

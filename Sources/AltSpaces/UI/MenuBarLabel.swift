@@ -8,13 +8,13 @@ struct MenuBarLabel: View {
     @ObservedObject var settings = SettingsStore.shared
 
     var body: some View {
-        if let all = MenuBarNames.perDisplay(monitor.shownSpaces) {
+        if let all = MenuBarNames.perDisplay(monitor.spaces) {
             // Every display draws its own name over this (see MenuBarNames).
             let sizes = all.map { Self.text(for: $0, store: store).size() }
             let size = NSSize(width: ceil(sizes.map(\.width).max() ?? 0), height: ceil(sizes.map(\.height).max() ?? 0))
             Image(nsImage: NSImage(size: size, flipped: false) { _ in true })
                 .accessibilityLabel(all.map { store.displayName(for: $0) }.joined(separator: ", "))
-        } else if let current = monitor.shownCurrent, settings.menuBarStyle != .iconOnly {
+        } else if let current = monitor.current, settings.menuBarStyle != .iconOnly {
             let usesSystemColor = store.style(for: current)?.nsColor == nil && settings.labelColor == nil
             Image(nsImage: Self.image(Self.text(for: current, store: store), isTemplate: usesSystemColor))
         } else {

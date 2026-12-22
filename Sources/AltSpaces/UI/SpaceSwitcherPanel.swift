@@ -21,13 +21,9 @@ final class SpaceSwitcherController {
     enum Shortcut: String, CaseIterable, Identifiable {
         case optionTab, optionGrave, controlOptionTab
         var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .optionTab: "⌥ Tab"
-            case .optionGrave: "⌥ `"
-            case .controlOptionTab: "⌃⌥ Tab"
-            }
-        }
+        var modifierTitle: String { self == .controlOptionTab ? "⌃⌥" : "⌥" }
+        var keyTitle: String { self == .optionGrave ? "`" : "Tab" }
+        var title: String { "\(modifierTitle) \(keyTitle)" }
         var keyCode: Int { self == .optionGrave ? kVK_ANSI_Grave : kVK_Tab }
         var carbonModifiers: Int { self == .controlOptionTab ? (optionKey | controlKey) : optionKey }
     }

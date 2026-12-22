@@ -18,12 +18,16 @@ struct MenuView: View {
                     .foregroundStyle(.orange)
             }
 
-            section("Spaces") {
-                ForEach(displays, id: \.number) { display in
+            VStack(alignment: .leading, spacing: 6) {
+                let groups = displays
+                if !settings.menuShowsNumbers || groups.isEmpty {
+                    Text("Spaces").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(groups, id: \.number) { display in
                     if settings.menuShowsNumbers {
                         Text("Display \(display.number)")
                             .font(.caption).foregroundStyle(.secondary)
-                            .padding(.top, display.number == displays.first?.number ? 0 : 4)
+                            .padding(.top, display.number == groups.first?.number ? 0 : 4)
                     }
                     ForEach(display.spaces) { space in
                         spaceRow(space)
@@ -34,13 +38,15 @@ struct MenuView: View {
 
             Divider()
 
-            Toggle("Show Space name on desktop", isOn: $settings.showDesktopLabel)
+            Toggle("Show Desktop Label", isOn: $settings.showDesktopLabel)
                 .toggleStyle(.checkbox)
-            Toggle("Flash Space name when switching", isOn: $settings.showFlash)
+            Toggle("Flash Name When Switching", isOn: $settings.showFlash)
                 .toggleStyle(.checkbox)
 
+            Divider()
+
             if !state.accessibilityTrusted {
-                Button("Grant Accessibility access…") { Accessibility.requestIfNeeded() }
+                Button("Allow Accessibility Access…") { Accessibility.requestIfNeeded() }
                     .help("Needed for the names in Mission Control, the Space Switcher, and adding or closing Spaces")
             }
             if updater.isEnabled {
@@ -84,13 +90,15 @@ struct MenuView: View {
     // MARK: - Rows
 
     private func spaceRow(_ space: SpaceInfo) -> some View {
-        HStack {
+        let style = store.style(for: space) ?? SpaceStyle()
+        let name = store.displayName(for: space)
+        return HStack {
             Image(systemName: space.isCurrent ? "circle.fill" : "circle")
                 .font(.system(size: 8))
                 .foregroundStyle(space.isCurrent ? Color.accentColor : .secondary)
-            Text(store.displayName(for: space))
-                .font((store.style(for: space) ?? SpaceStyle()).font(size: 13, weight: space.isCurrent ? .semibold : .regular))
-            StyleDots(style: store.style(for: space), size: 8)
+            Text(name)
+                .font(style.font(size: 13, weight: space.isCurrent ? .semibold : .regular))
+            StyleDots(style: style, size: 8)
             Spacer()
             closeButton(space)
             // Fullscreen apps have no hotkey, but keep the columns lined up.
@@ -100,7 +108,8 @@ struct MenuView: View {
                 SpaceStyleEditorWindow.show(for: space, store: store)
             } label: { Image(systemName: "pencil") }
             .buttonStyle(.borderless)
-            .help("Edit name, font and color")
+            .accessibilityLabel("Edit \(name)")
+            .help("Edit name and style")
         }
         .contentShape(Rectangle())
         .onHover { inside in
@@ -115,7 +124,8 @@ struct MenuView: View {
     /// Shows while the pointer is over the row, like Mission Control's. It
     /// always takes its place, so nothing moves.
     private func closeButton(_ space: SpaceInfo) -> some View {
-        let shown = hoveredSpace == space.id && state.provisioner.canClose(space)
+        let canClose = state.provisioner.canClose(space)
+        let shown = hoveredSpace == space.id && canClose
         return Button {
             dismiss()
             Task {
@@ -128,17 +138,10 @@ struct MenuView: View {
             }
         } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
         .buttonStyle(.borderless)
-        .help(space.kind == .fullscreen ? "Exit fullscreen" : "Close this desktop. Its windows move to another one.")
+        .help(space.kind == .fullscreen ? "Exit Full Screen" : "Close this desktop and move its windows to another desktop.")
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
-        .accessibilityHidden(!state.provisioner.canClose(space))
-    }
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption).foregroundStyle(.secondary).textCase(.uppercase)
-            content()
-        }
+        .accessibilityHidden(!canClose)
     }
 }
 

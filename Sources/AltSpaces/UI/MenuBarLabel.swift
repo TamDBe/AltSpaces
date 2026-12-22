@@ -15,14 +15,8 @@ struct MenuBarLabel: View {
             Image(nsImage: NSImage(size: size, flipped: false) { _ in true })
                 .accessibilityLabel(all.map { store.displayName(for: $0) }.joined(separator: ", "))
         } else if let current = monitor.shownCurrent, settings.menuBarStyle != .iconOnly {
-            let style = store.style(for: current)
-            if settings.tintMenuBar || style?.fontFamily != nil {
-                // The menu bar draws SwiftUI text as a monochrome template, so a
-                // colored (or custom-font) name has to be a non-template image.
-                Image(nsImage: Self.image(Self.text(for: current, store: store)))
-            } else {
-                Text(Self.title(for: current, store: store))
-            }
+            let usesSystemColor = store.style(for: current)?.nsColor == nil && settings.labelColor == nil
+            Image(nsImage: Self.image(Self.text(for: current, store: store), isTemplate: usesSystemColor))
         } else {
             Image(nsImage: MenuBarIcon.image)
         }
@@ -42,17 +36,17 @@ struct MenuBarLabel: View {
         let style = store.style(for: space)
         return NSAttributedString(string: title(for: space, store: store), attributes: [
             .font: (style ?? SpaceStyle()).nsFont(base: NSFont.menuBarFont(ofSize: 0)),
-            .foregroundColor: settings.tintMenuBar ? (style?.nsColor ?? settings.nsColor) : NSColor.labelColor,
+            .foregroundColor: style?.nsColor ?? settings.labelColor.flatMap(SpaceStyle.nsColor) ?? .labelColor,
         ])
     }
 
-    private static func image(_ string: NSAttributedString) -> NSImage {
+    private static func image(_ string: NSAttributedString, isTemplate: Bool) -> NSImage {
         let size = string.size()
         let image = NSImage(size: NSSize(width: ceil(size.width), height: ceil(size.height)), flipped: false) { _ in
             string.draw(at: .zero)
             return true
         }
-        image.isTemplate = false
+        image.isTemplate = isTemplate
         return image
     }
 }

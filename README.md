@@ -1,79 +1,31 @@
 # AltSpaces
 
-A macOS menu bar app that makes Spaces easy to tell apart and quick to move between.
-macOS calls them "Desktop 1", "Desktop 2"…; AltSpaces lets you call them what they're for.
-
-## 1. Alt+Tab for Spaces
-
-Press **⌥Tab** to open Mission Control with every Space's name on its thumbnail. Keep
-holding ⌥ and press Tab again to move to the next Space (⇧ or ← goes back, 1–9 jumps),
-then let go to switch. Esc cancels.
-
-![Option-Tab opens Mission Control with the next Space highlighted; another Tab moves on, and letting go switches](docs/images/switcher.gif)
-
-The shortcut can also be ⌥\` or ⌃⌥Tab.
-
-## 2. Name your Spaces
-
-Give every Space a name, and if you like a font, a color and a menu bar background.
-The menu bar shows where you are (on each display, with several), and its menu lists
-all your Spaces: click one to go there, or the pencil to rename it.
-
-![Every Space's name on its Mission Control thumbnail, fullscreen apps included](docs/images/names.png)
-
-Set up a list of default names per display in Settings › Spaces, and AltSpaces adds the
-desktops you're missing and names them in order, now or each time it starts.
-
-## 3. Label your desktops
-
-The Space's name shows in large type on its wallpaper, so you know where you are at a
-glance. As you arrive on a Space its name also flashes briefly over your windows.
-
-![Switching through three Spaces: each name flashes over your windows as you arrive](docs/images/label.gif)
-
-Both labels can be turned off, and their size, opacity, weight and position changed in
-Settings › Labels.
+Alt+Tab, but for macOS Spaces. Flip between desktops with **⌥ Tab** and give each one a name.
 
 ## Install
 
-Download the DMG from [Releases](https://github.com/TamDBe/AltSpaces/releases/latest) and
-drag AltSpaces to Applications, or use Homebrew:
+[Download the latest release](https://github.com/TamDBe/AltSpaces/releases/latest) or run `brew install --cask tamdbe/tap/altspaces`. Requires macOS 14 or later. To enable switching and Mission Control names, open the AltSpaces menu and choose **Allow Accessibility Access…**.
 
-```sh
-brew install --cask tamdbe/tap/altspaces
-```
+## 1. Space Switcher
 
-AltSpaces updates itself ("Check for Updates…" in its menu). It needs macOS 14 Sonoma or
-later. It's tested on macOS 26 Tahoe only: on Sonoma and Sequoia it should run, but the names
-in Mission Control may sit or animate slightly off, since that is tuned to Tahoe.
+Press **⌥ Tab** to highlight the next Space in Mission Control. While holding **⌥**, press **Tab** to move forward or **⇧ Tab** to go back. Release **⌥** to switch.
 
-**Accessibility access** is needed for the Space Switcher, names in Mission Control and
-adding or closing Spaces. The menu bar names and desktop labels work without it.
+![Switching Spaces with Option+Tab](docs/images/switcher.gif)
 
-## Settings
+## 2. Name your Spaces
 
-| Tab | |
-|---|---|
-| General | Launch at login, what the menu bar and menu show, reset |
-| Switcher | The Space Switcher shortcut, names in Mission Control |
-| Spaces | Default names per display, creating missing Spaces |
-| Labels | Color, weight and position; the desktop and flash labels |
+Organize your work with Space names. See your names in the menu bar and on Mission Control thumbnails.
 
-<img src="docs/images/settings-general.png" width="400" alt="The General tab of AltSpaces Settings">
+![Custom names on Mission Control thumbnails](docs/images/names.png)
 
-Names and styles are kept in `~/Library/Application Support/AltSpaces/spaces.json`,
-settings in the `app.altspaces.AltSpaces` defaults.
+## 3. Label your desktops
 
-## Build from source
+Keep track of your spaces as you swipe through them. Turn on **Show Desktop Label** to show the current Space’s name on your desktop. Enable **Flash Name When Switching** to see it when swiping across desktops.
 
-Needs Xcode 15 or later, or the Command Line Tools (`xcode-select --install`).
+![Desktop names flash when switching Spaces](docs/images/label.gif)
 
-```sh
-scripts/make-signing-identity.sh   # once
-scripts/bundle.sh                  # builds build/AltSpaces.app
-open build/AltSpaces.app
-```
+## Troubleshooting
 
-The first script creates a self-signed certificate, "AltSpaces Local Signing", in your
-login keychain. `bundle.sh` signs every build with it so macOS keeps the Accessibility
-permission across rebuilds; without it you have to allow AltSpaces again after each build.
+- **⌥ Tab does nothing.** In **Settings → Switcher**, turn on **Space Switcher** and check the selected shortcut. If the AltSpaces menu shows **Allow Accessibility Access…**, select it and enable AltSpaces in macOS System Settings.
+- **Names are missing in Mission Control.** Check Accessibility access and turn on **Show Space names in Mission Control** in **Settings → Switcher**. For full-screen apps, also turn on **Show full-screen app names**.
+- **Mission Control names look slightly out of place.** Label placement was tested on macOS 26 Tahoe and may be slightly off on macOS 14 Sonoma or macOS 15 Sequoia. You can still use **Show Desktop Label** to see the current Space’s name.

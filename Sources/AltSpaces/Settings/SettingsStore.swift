@@ -61,6 +61,15 @@ final class SettingsStore: ObservableObject {
 
     enum LabelPosition: String, CaseIterable, Identifiable {
         case upperThird, center, lowerThird
+
+        var yFraction: Double {
+            switch self {
+            case .upperThird: 1.0 / 6
+            case .center: 0.5
+            case .lowerThird: 5.0 / 6
+            }
+        }
+
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -74,8 +83,6 @@ final class SettingsStore: ObservableObject {
     // MARK: Defaults
 
     enum Defaults {
-        static let labelColor: [Double] = [1, 1, 1, 1]
-        static let tintMenuBar = true
         static let menuBarBubbleColor: [Double] = [0, 0, 0, 0] // no color
         static let textShadow = true
 
@@ -107,12 +114,11 @@ final class SettingsStore: ObservableObject {
         static let overwriteNames = false
     }
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
 
     // MARK: Labels (shared)
 
-    @Published var labelColor: [Double] { didSet { defaults.set(labelColor, forKey: "labelColor") } }
-    @Published var tintMenuBar: Bool { didSet { defaults.set(tintMenuBar, forKey: "tintMenuBar") } }
+    @Published var labelColor: [Double]? { didSet { defaults.set(labelColor, forKey: "labelColor") } }
     /// The bubble behind the name in the menu bar, for Spaces without their own.
     /// Clear means no color, so no bubble.
     @Published var menuBarBubbleColor: [Double] { didSet { defaults.set(menuBarBubbleColor, forKey: "menuBarBubbleColor") } }
@@ -159,27 +165,24 @@ final class SettingsStore: ObservableObject {
     @Published var createSpacesAtLaunch: Bool { didSet { defaults.set(createSpacesAtLaunch, forKey: "createSpacesAtLaunch") } }
     @Published var overwriteNames: Bool { didSet { defaults.set(overwriteNames, forKey: "overwriteNames") } }
 
-    private init() {
-        let d = UserDefaults.standard
+    init(defaults d: UserDefaults = .standard) {
+        defaults = d
         // The default fade was 0.25 s, then 0.2 s: a value still at one of those follows the new default.
         if let fade = d.object(forKey: "flashFade") as? Double, [0.25, 0.2].contains(where: { abs(fade - $0) < 0.001 }) { d.removeObject(forKey: "flashFade") }
-        d.removeObject(forKey: "flashHold") // removed settings
-        d.removeObject(forKey: "flashOnFirstVisit")
-        d.removeObject(forKey: "fullscreenHold")
-        d.removeObject(forKey: "hideWindowsWithShortcut")
-        d.removeObject(forKey: "fullscreenFade")
+        for key in ["flashHold", "flashOnFirstVisit", "fullscreenHold", "hideWindowsWithShortcut", "fullscreenFade"] {
+            d.removeObject(forKey: key)
+        }
         func value<T>(_ key: String, _ fallback: T) -> T { d.object(forKey: key) as? T ?? fallback }
         func choice<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
             d.string(forKey: key).flatMap(T.init(rawValue:)) ?? fallback
         }
-        labelColor = (d.array(forKey: "labelColor") as? [Double]).flatMap { $0.count == 4 ? $0 : nil } ?? Defaults.labelColor
+        labelColor = (d.array(forKey: "labelColor") as? [Double]).flatMap { $0.count == 4 ? $0 : nil }
         // The background color had a switch of its own: off is no color now.
         if let on = d.object(forKey: "menuBarBubble") as? Bool {
             if !on { d.removeObject(forKey: "menuBarBubbleColor") }
             d.removeObject(forKey: "menuBarBubble")
         }
         menuBarBubbleColor = (d.array(forKey: "menuBarBubbleColor") as? [Double]).flatMap { $0.count == 4 ? $0 : nil } ?? Defaults.menuBarBubbleColor
-        tintMenuBar = value("tintMenuBar", Defaults.tintMenuBar)
         textShadow = value("textShadow", Defaults.textShadow)
         showDesktopLabel = value("showDesktopLabel", Defaults.showDesktopLabel)
         desktopLabelOnTop = value("desktopLabelOnTop", Defaults.desktopLabelOnTop)
@@ -222,7 +225,7 @@ final class SettingsStore: ObservableObject {
         set { labelColor = SpaceStyle.components(of: newValue) }
     }
 
-    var nsColor: NSColor { SpaceStyle.nsColor(labelColor) ?? .white }
+    var nsColor: NSColor { labelColor.flatMap(SpaceStyle.nsColor) ?? .white }
 
     var bubbleColor: Color {
         get { SpaceStyle.nsColor(menuBarBubbleColor).map(Color.init(nsColor:)) ?? .clear }
@@ -236,7 +239,6 @@ final class SettingsStore: ObservableObject {
     /// General: the menu bar, the menu, Mission Control and the Space Switcher.
     func restoreGeneral() {
         menuBarStyle = Defaults.menuBarStyle
-        tintMenuBar = Defaults.tintMenuBar
         menuBarBubbleColor = Defaults.menuBarBubbleColor
         menuIncludesFullscreen = Defaults.menuIncludesFullscreen
         menuShowsNumbers = Defaults.menuShowsNumbers
@@ -249,7 +251,7 @@ final class SettingsStore: ObservableObject {
 
     /// The desktop and flash labels.
     func restoreLabels() {
-        labelColor = Defaults.labelColor
+        labelColor = nil
         textShadow = Defaults.textShadow
         showDesktopLabel = Defaults.showDesktopLabel
         desktopLabelOnTop = Defaults.desktopLabelOnTop
@@ -295,17 +297,8 @@ struct SpaceNameText: View {
                 .minimumScaleFactor(0.2)
                 .padding(.horizontal, geo.size.width * 0.06)
                 .frame(width: geo.size.width, height: geo.size.height / 3)
-                .position(x: geo.size.width / 2, y: geo.size.height * yFraction)
+                .position(x: geo.size.width / 2, y: geo.size.height * position.yFraction)
         }
         .ignoresSafeArea()
-    }
-
-    /// Vertical center of the text as a fraction of screen height (from the top).
-    private var yFraction: Double {
-        switch position {
-        case .upperThird: 1.0 / 6
-        case .center: 0.5
-        case .lowerThird: 5.0 / 6
-        }
     }
 }

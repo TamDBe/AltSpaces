@@ -210,9 +210,9 @@ struct LabelsSettingsTab: View {
             LabeledContent("Text color") {
                 HStack(alignment: .center) {
                     if settings.labelColor == nil {
-                        Text("System").foregroundStyle(.secondary)
+                        Text("Automatic").foregroundStyle(.secondary)
                     } else {
-                        Button("Use System Color") { settings.labelColor = nil }
+                        Button("Use Automatic Color") { settings.labelColor = nil }
                     }
                     SystemColorWell(color: $settings.color)
                 }

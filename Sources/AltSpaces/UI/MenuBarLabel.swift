@@ -36,7 +36,7 @@ struct MenuBarLabel: View {
         let style = store.style(for: space)
         return NSAttributedString(string: title(for: space, store: store), attributes: [
             .font: (style ?? SpaceStyle()).nsFont(base: NSFont.menuBarFont(ofSize: 0)),
-            .foregroundColor: style?.nsColor ?? settings.nsColor,
+            .foregroundColor: style?.nsColor ?? settings.labelColor.flatMap(SpaceStyle.nsColor) ?? .labelColor,
         ])
     }
 

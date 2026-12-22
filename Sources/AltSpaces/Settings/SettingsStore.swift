@@ -225,7 +225,7 @@ final class SettingsStore: ObservableObject {
         set { labelColor = SpaceStyle.components(of: newValue) }
     }
 
-    var nsColor: NSColor { labelColor.flatMap(SpaceStyle.nsColor) ?? .labelColor }
+    var nsColor: NSColor { labelColor.flatMap(SpaceStyle.nsColor) ?? .white }
 
     var bubbleColor: Color {
         get { SpaceStyle.nsColor(menuBarBubbleColor).map(Color.init(nsColor:)) ?? .clear }

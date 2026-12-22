@@ -207,7 +207,16 @@ struct LabelsSettingsTab: View {
     @ViewBuilder
     private var appearance: some View {
         Section("Label Text") {
-            LabeledContent("Text color") { SystemColorWell(color: $settings.color) }
+            LabeledContent("Text color") {
+                HStack(alignment: .center) {
+                    if settings.labelColor == nil {
+                        Text("System").foregroundStyle(.secondary)
+                    } else {
+                        Button("Use System Color") { settings.labelColor = nil }
+                    }
+                    SystemColorWell(color: $settings.color)
+                }
+            }
             Picker("Font weight", selection: $settings.desktopWeight) {
                 ForEach(SettingsStore.LabelWeight.allCases) { Text($0.title).tag($0) }
             }

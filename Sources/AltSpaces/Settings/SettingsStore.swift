@@ -83,7 +83,6 @@ final class SettingsStore: ObservableObject {
     // MARK: Defaults
 
     enum Defaults {
-        static let labelColor: [Double] = [1, 1, 1, 1]
         static let menuBarBubbleColor: [Double] = [0, 0, 0, 0] // no color
         static let textShadow = true
 
@@ -119,7 +118,7 @@ final class SettingsStore: ObservableObject {
 
     // MARK: Labels (shared)
 
-    @Published var labelColor: [Double] { didSet { defaults.set(labelColor, forKey: "labelColor") } }
+    @Published var labelColor: [Double]? { didSet { defaults.set(labelColor, forKey: "labelColor") } }
     /// The bubble behind the name in the menu bar, for Spaces without their own.
     /// Clear means no color, so no bubble.
     @Published var menuBarBubbleColor: [Double] { didSet { defaults.set(menuBarBubbleColor, forKey: "menuBarBubbleColor") } }
@@ -177,7 +176,7 @@ final class SettingsStore: ObservableObject {
         func choice<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
             d.string(forKey: key).flatMap(T.init(rawValue:)) ?? fallback
         }
-        labelColor = (d.array(forKey: "labelColor") as? [Double]).flatMap { $0.count == 4 ? $0 : nil } ?? Defaults.labelColor
+        labelColor = (d.array(forKey: "labelColor") as? [Double]).flatMap { $0.count == 4 ? $0 : nil }
         // The background color had a switch of its own: off is no color now.
         if let on = d.object(forKey: "menuBarBubble") as? Bool {
             if !on { d.removeObject(forKey: "menuBarBubbleColor") }
@@ -226,7 +225,7 @@ final class SettingsStore: ObservableObject {
         set { labelColor = SpaceStyle.components(of: newValue) }
     }
 
-    var nsColor: NSColor { SpaceStyle.nsColor(labelColor) ?? .white }
+    var nsColor: NSColor { labelColor.flatMap(SpaceStyle.nsColor) ?? .labelColor }
 
     var bubbleColor: Color {
         get { SpaceStyle.nsColor(menuBarBubbleColor).map(Color.init(nsColor:)) ?? .clear }
@@ -252,7 +251,7 @@ final class SettingsStore: ObservableObject {
 
     /// The desktop and flash labels.
     func restoreLabels() {
-        labelColor = Defaults.labelColor
+        labelColor = nil
         textShadow = Defaults.textShadow
         showDesktopLabel = Defaults.showDesktopLabel
         desktopLabelOnTop = Defaults.desktopLabelOnTop

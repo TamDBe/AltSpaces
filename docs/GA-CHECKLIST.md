@@ -12,7 +12,7 @@ Record the macOS build, Mac model, display configuration and results. Run the UI
 - **Menu bar.** Check default text on light and dark wallpapers, including an inactive display. Turn off the background and verify the system-colored name. Toggle “Switch to Desktop 1” in System Settings and reopen the menu to check the hint.
 - **Saved names.** Upgrade with existing names and styles. In a test account, replace the test `spaces.json` with malformed JSON and confirm renaming and applying defaults preserve the file byte for byte. Restore the original file and relaunch.
 - **Battery.** Compare idle process energy counters on the prior and candidate builds. Repeat on battery with Accessibility granted and sample active switching separately. Keep displays, brightness, settings and sample duration fixed. Record CPU time, wakeups, and Energy Impact or process energy.
-- **Trademark.** Obtain counsel’s clearance for the release name.
+- **Release name.** The maintainer chose to keep AltSpaces after reviewing the preliminary U.S. trademark search.
 - **Distribution.** Test installing a signed and notarized candidate from its disk image and updating to it from the prior release using a test appcast.
 
 ## Publish

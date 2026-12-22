@@ -3,6 +3,12 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, e.g. v1.0.0"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -18,12 +24,13 @@ jobs:
 
   release:
     needs: test
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 60
     permissions:
       contents: write
     env:
-      VERSION: ${{ github.ref_name }}
+      VERSION: ${{ inputs.version || github.ref_name }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -34,6 +41,12 @@ jobs:
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           git merge-base --is-ancestor HEAD origin/main
           test -s "docs/releases/$VERSION.md"
+          if TAG_COMMIT="$(git rev-parse -q --verify "refs/tags/$VERSION^{commit}")"; then
+            if [ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]; then
+              echo "::error::$VERSION already points to another commit."
+              exit 1
+            fi
+          fi
 
       - name: Import the Developer ID certificate
         env:
@@ -67,6 +80,16 @@ jobs:
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
           SPARKLE_KEY_FILE: ${{ runner.temp }}/sparkle.key
         run: scripts/release.sh "$VERSION"
+
+      # GITHUB_TOKEN pushes don't trigger another workflow run. Publish below
+      # from the same run and from the commit that passed the test jobs.
+      - name: Create and push the version tag
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if ! git show-ref --verify --quiet "refs/tags/$VERSION"; then
+            git tag "$VERSION" HEAD
+            git push origin "refs/tags/$VERSION"
+          fi
 
       - name: Publish the GitHub release
         env:

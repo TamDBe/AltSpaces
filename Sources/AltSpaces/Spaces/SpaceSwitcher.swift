@@ -11,7 +11,7 @@ import os
 /// "Move left/right a space" (Ctrl+←/→, on by default).
 ///
 /// Those step through the Spaces of the display the pointer is on. For another
-/// display it uses a swipe on older macOS or briefly moves the pointer on macOS 27.
+/// display it uses a swipe on older macOS or selects the Space in Mission Control on macOS 27.
 @MainActor
 enum SpaceSwitcher {
     private static let log = Logger(subsystem: "app.altspaces.AltSpaces", category: "switch")
@@ -21,8 +21,6 @@ enum SpaceSwitcher {
     /// `reload` reads the Spaces again, to see where a swipe ended up.
     static func switchTo(_ target: SpaceInfo, in spaces: [SpaceInfo], reload: @escaping () -> [SpaceInfo]) {
         swiping?.cancel()
-        restorePointer?()
-        restorePointer = nil
         let onDisplay = spaces.filter { $0.displayUUID == target.displayUUID }
         guard let from = onDisplay.firstIndex(where: { $0.isCurrent }),
               let to = onDisplay.firstIndex(where: { $0.id == target.id }), from != to
@@ -39,8 +37,17 @@ enum SpaceSwitcher {
         let remoteArea = area.flatMap { bounds in
             pointer.flatMap { bounds.contains($0) ? nil : bounds }
         }
-        if let remoteArea, #unavailable(macOS 27) {
-            swipe(to: target, steps: delta, at: CGPoint(x: remoteArea.midX, y: remoteArea.midY), reload: reload)
+        if let remoteArea {
+            if #available(macOS 27, *) {
+                swiping = Task { @MainActor in
+                    if await SpaceProvisioner.selectInMissionControl(target, reload: reload) { return }
+                    guard !Task.isCancelled else { return }
+                    log.error("Mission Control did not switch to the requested Space")
+                    NSSound.beep()
+                }
+            } else {
+                swipe(to: target, steps: delta, at: CGPoint(x: remoteArea.midX, y: remoteArea.midY), reload: reload)
+            }
             return
         }
         let step = shortcut(id: delta < 0 ? 79 : 81, fallback: Shortcut(
@@ -51,59 +58,12 @@ enum SpaceSwitcher {
             return
         }
         log.notice("switch: \(abs(delta), privacy: .public) step(s) \(delta < 0 ? "left" : "right", privacy: .public)")
-        if let remoteArea, let pointer {
-            stepOnOtherDisplay(step, count: abs(delta), from: onDisplay[from].id, target: target,
-                               area: remoteArea, pointer: pointer, reload: reload)
-        } else {
-            swiping = Task { @MainActor in
-                for _ in 0..<abs(delta) {
-                    try? await Task.sleep(for: .milliseconds(120))
-                    guard !Task.isCancelled else { return }
-                    post(step)
-                }
-            }
-        }
-    }
-
-    /// macOS 27 can ignore synthetic Dock swipes. Route macOS's own shortcut
-    /// to the other display and give the pointer back unless the user moved it.
-    private static func stepOnOtherDisplay(_ step: Shortcut, count: Int, from: SkyLight.SpaceID,
-                                           target: SpaceInfo, area: CGRect, pointer: CGPoint,
-                                           reload: @escaping () -> [SpaceInfo]) {
-        let destination = CGPoint(x: floor(area.midX), y: floor(area.midY))
-        guard CGWarpMouseCursorPosition(destination) == .success else { NSSound.beep(); return }
-        restorePointer = {
-            if CGEvent(source: nil)?.location == destination { CGWarpMouseCursorPosition(pointer) }
-        }
         swiping = Task { @MainActor in
-            defer {
-                if !Task.isCancelled {
-                    restorePointer?()
-                    restorePointer = nil
-                }
-            }
-            var current = from
-            try? await Task.sleep(for: .milliseconds(120))
-            for _ in 0..<count {
-                guard !Task.isCancelled, CGEvent(source: nil)?.location == destination else { return }
+            for _ in 0..<abs(delta) {
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
                 post(step)
-                let previous = current
-                // Wait for macOS to report the destination of this step before
-                // sending another shortcut during the transition.
-                for _ in 0..<15 {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard !Task.isCancelled, CGEvent(source: nil)?.location == destination else { return }
-                    guard let active = reload().first(where: {
-                        $0.displayUUID == target.displayUUID && $0.isCurrent
-                    }), active.id != previous else { continue }
-                    current = active.id
-                    break
-                }
-                if current == target.id { return }
-                if current == previous { break }
             }
-            log.notice("switch: cross-display shortcut did not reach the requested Space")
-            NSSound.beep()
         }
     }
 
@@ -115,7 +75,6 @@ enum SpaceSwitcher {
     }
 
     private static var swiping: Task<Void, Never>?
-    private static var restorePointer: (() -> Void)?
 
     /// Swipes `steps` Spaces to the right (left if negative), then checks where
     /// that ended and does the rest once more if needed.

@@ -25,7 +25,7 @@ enum Accessibility {
         defer { isExplaining = false }
         let alert = NSAlert()
         alert.messageText = "Enable Space switching"
-        alert.informativeText = "AltSpaces uses Accessibility to switch Spaces, show names in Mission Control, and add or close desktops. You can name Spaces and see them in the menu bar without granting access."
+        alert.informativeText = "AltSpaces uses Accessibility to switch Spaces, show names in Mission Control, and add or close desktops. You can name Spaces and see them in the menu bar without granting access. If AltSpaces is missing from the Accessibility list, use + to add this copy."
         alert.addButton(withTitle: "Allow Accessibility Access…")
         alert.addButton(withTitle: "Not Now")
         NSApp.activate(ignoringOtherApps: true)
@@ -35,6 +35,9 @@ enum Accessibility {
     /// Shows the system prompt that deep-links to Privacy & Security > Accessibility.
     static func requestIfNeeded() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        guard !AXIsProcessTrustedWithOptions([key: true] as CFDictionary) else { return }
+        if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(settings)
+        }
     }
 }

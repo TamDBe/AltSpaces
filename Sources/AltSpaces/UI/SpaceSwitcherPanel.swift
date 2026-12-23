@@ -13,7 +13,8 @@ import os
 /// Mission Control always shows the window overview too; macOS has no way to
 /// open the Spaces bar on its own. The bar normally expands only when the
 /// pointer touches it, so AltSpaces tells the Dock (and only the Dock) that
-/// it did; the real pointer doesn't move.
+/// it did; the real pointer doesn't move. macOS 27 only believes the real
+/// pointer, so there it touches the bar for a hundredth of a second.
 ///
 /// The shortcut is a Carbon hot key: no Input Monitoring needed.
 @MainActor
@@ -112,6 +113,7 @@ final class SpaceSwitcherController {
         willOpen()
         Self.log.notice("shortcut: open mission control")
         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
+        bar?.expectOpening()
         startSessionIfNeeded()
         armed = true // a single tap goes to the next Space, as ⌘Tab does
         expandBar(attempt: 0)
@@ -280,11 +282,17 @@ final class SpaceSwitcherController {
 
     /// Makes the Spaces bar show the desktop thumbnails, as it does when the
     /// pointer touches it: tells the Dock alone that the pointer moved there.
-    /// The real pointer stays where it is.
+    /// The real pointer stays where it is, except on macOS 27 (see touchBar).
     private func expandBar(attempt: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.25 : 0.12)) { [weak self] in
+        let first = MissionControlTree.isInWindowManager ? 0.12 : 0.25
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? first : 0.12)) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.pollTimer != nil, self.bar?.isExpanded != true else { return }
+                if MissionControlTree.isInWindowManager {
+                    if self.isMissionControlOpen(), let point = self.barCenter() { self.touchBar(at: point) }
+                    if attempt < 8 { self.expandBar(attempt: attempt + 1) }
+                    return
+                }
                 if let point = self.barCenter(),
                    let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first {
                     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
@@ -296,12 +304,30 @@ final class SpaceSwitcherController {
         }
     }
 
+    /// Moves the pointer to the bar and right back. Events sent to WindowManager
+    /// alone do nothing; this takes 8 ms (measured on macOS 27.3.1), and the bar
+    /// then stays expanded. Waits in place, so nothing sees the pointer there.
+    private func touchBar(at point: CGPoint) {
+        guard !CGEventSource.buttonState(.combinedSessionState, button: .left),
+              let before = CGEvent(source: nil)?.location else { return }
+        func move(to point: CGPoint) {
+            CGWarpMouseCursorPosition(point)
+            CGAssociateMouseAndMouseCursorPosition(1) // or the mouse is ignored for a moment after
+            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
+                    mouseButton: .left)?.post(tap: .cghidEventTap)
+        }
+        move(to: point)
+        usleep(10_000)
+        move(to: before)
+        lastPointer = nil // not a move of the user's
+        Self.log.notice("touched the bar to expand it")
+    }
+
     /// Middle of Mission Control's Spaces bar, in global (top-left) coordinates.
     private func barCenter() -> CGPoint? {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
-        else { return nil }
+        guard let root = MissionControlTree.root else { return nil }
         var other: CGPoint?
-        var queue: [(AXUIElement, Int, CGDirectDisplayID?)] = [(AXUIElementCreateApplication(dock.processIdentifier), 0, nil)]
+        var queue: [(AXUIElement, Int, CGDirectDisplayID?)] = [(root, 0, nil)]
         while !queue.isEmpty {
             let (element, depth, above) = queue.removeFirst()
             let display = above ?? Displays.id(ofMissionControlPart: element)

@@ -9,7 +9,8 @@ import os
 /// Detection: the Dock posts accessibility notifications when Mission Control
 /// opens ("AXExposeShowAllWindows") and closes ("AXExposeExit"). If those can't
 /// be observed, fall back to watching for the Dock's full-screen Mission Control
-/// window (layer 18), which only exists while it is open.
+/// window (layer 18), which only exists while it is open. On macOS 27 there are
+/// no notifications: Mission Control is open while WindowManager has a Spaces bar.
 ///
 /// The Dock only says so once its opening animation is over, though. The window
 /// server tells right as it starts (see openEarly), so names come in with the bar.
@@ -82,7 +83,21 @@ final class MissionControlLabel {
         observer = nil
         pollTimer?.invalidate()
         pollTimer = nil
-        guard Accessibility.isTrusted, let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
+        guard Accessibility.isTrusted else { return }
+        if MissionControlTree.isInWindowManager {
+            // Nothing tells (the Dock accepts an observer, then stays silent).
+            // openEarly mostly notices first; this catches the rest.
+            pollTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.isOpen, self.hasSpacesBar() else { return }
+                    Self.log.notice("Spaces bar found: open")
+                    self.setOpen(true)
+                }
+            }
+            pollTimer?.tolerance = 0.05
+            return
+        }
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
         var created: AXObserver?
         let callback: AXObserverCallback = { _, _, notification, refcon in
             guard let refcon else { return }
@@ -125,7 +140,7 @@ final class MissionControlLabel {
     /// fullscreen), so see if the Dock has a Spaces bar now.
     private func openEarly(since time: CFTimeInterval) {
         guard !isOpen else { return }
-        guard observer != nil, CACurrentMediaTime() - time < 0.2 else { didNotOpen(); return }
+        guard observer != nil || MissionControlTree.isInWindowManager, CACurrentMediaTime() - time < 0.2 else { didNotOpen(); return }
         guard hasSpacesBar() else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
                 MainActor.assumeIsolated { self?.openEarly(since: time) }
@@ -135,6 +150,7 @@ final class MissionControlLabel {
         Self.log.notice("opening, noticed after \(Int((CACurrentMediaTime() - time) * 1000), privacy: .public) ms")
         openingSince = time
         setOpen(true)
+        guard !MissionControlTree.isInWindowManager else { return } // seeing the bar is all there is
         awaitsConfirmation = true
         let generation = self.generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -145,6 +161,30 @@ final class MissionControlLabel {
                 self.didNotOpen()
             }
         }
+    }
+
+    /// The shortcut is opening Mission Control: look closely, to have the names
+    /// up at once. (Before macOS 27 the Dock tells.)
+    func expectOpening(until end: CFTimeInterval = CACurrentMediaTime() + 1.5) {
+        guard MissionControlTree.isInWindowManager, !isOpen, CACurrentMediaTime() < end else { return }
+        if hasSpacesBar() { setOpen(true); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            MainActor.assumeIsolated { self?.expectOpening(until: end) }
+        }
+    }
+
+    /// When the Spaces bar was last seen, and last looked for (macOS 27).
+    private var barSeen: CFTimeInterval = 0
+    private var barSought: CFTimeInterval = 0
+
+    /// Closed once there has been no Spaces bar for a moment: it may only be
+    /// rebuilt as a Space is added or removed.
+    private func closedUnannounced() -> Bool {
+        let now = CACurrentMediaTime()
+        guard MissionControlTree.isInWindowManager, now - barSought > 0.05 else { return false }
+        barSought = now
+        if hasSpacesBar() { barSeen = now }
+        return now - barSeen > 0.12
     }
 
     private var barWatch: BarWatch?
@@ -161,7 +201,7 @@ final class MissionControlLabel {
               let bottom = bar.items.filter(\.isThumbnail).map(\.rect.maxY).max(), point.y < bar.area.minY + bottom else { return }
         var dock: pid_t = 0
         AXUIElementGetPid(list, &dock)
-        let adds = bar.addButton.flatMap(Self.frame).map { $0.insetBy(dx: -20, dy: -20).contains(point) } ?? false
+        let adds = addButtonFrame(bar).map { $0.insetBy(dx: -20, dy: -20).contains(point) } ?? false
         guard adds || pressOutcome?.closes != true else { return }
         closing = adds ? nil : pressOutcome?.target.flatMap { target in bar.items.first { $0.index == target.index }?.key }
         let move = closing.flatMap { key in closedUp(bar, without: key).flatMap { bar.overlay.prepareMove(to: $0, without: key) } }
@@ -383,6 +423,7 @@ final class MissionControlLabel {
         namesStay = false
         readSpaces()
         generation += 1
+        barSeen = CACurrentMediaTime()
         escWasDown = CGEventSource.keyState(.combinedSessionState, key: 53)
         mouseUps = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseUp)
         mouseWasAt = nil
@@ -450,6 +491,11 @@ final class MissionControlLabel {
     ///   own switch, a click, Esc) starts ours.
     private func track() {
         guard isOpen else { return }
+        if closedUnannounced() {
+            Self.log.notice("Spaces bar gone: closed")
+            setOpen(false)
+            return
+        }
         watchForDrag()
         watchForClose()
         if let since = closingSince {
@@ -527,7 +573,7 @@ final class MissionControlLabel {
         }
         var out: [BarItem] = []
         for (index, (element, entry)) in zip(elements, entries).enumerated() {
-            guard var frame = Self.frame(element) else {
+            guard var frame = Self.frame(element), let whole = Self.frame(list) else {
                 // Not answering just now: leave it where it was.
                 if let old = bar.items.first(where: { $0.key == entry.key }) { out.append(old) }
                 continue
@@ -535,7 +581,11 @@ final class MissionControlLabel {
             // macOS 26 reports the collapsed titles one bar-height above where
             // they are drawn (32 pt above the display for a 40 pt bar): shift
             // them into the bar.
-            if frame.minY < bar.area.minY, let whole = Self.frame(list) { frame.origin.y += whole.height }
+            if MissionControlTree.isInWindowManager {
+                frame = MissionControlTree.thumbnailFrame(frame, in: whole)
+            } else if frame.minY < bar.area.minY {
+                frame.origin.y += whole.height
+            }
             bar.globalFrames[index] = frame
             let rect = frame.offsetBy(dx: -bar.area.minX, dy: -bar.area.minY)
             if rect.height <= BarItem.collapsedHeight { bar.collapsedRects[entry.key] = rect }
@@ -558,7 +608,7 @@ final class MissionControlLabel {
             }
             if moved, again, elements.count == bar.items.count { return } // next time
             bar.items = out
-            let add = bar.addButton.flatMap(Self.frame)
+            let add = addButtonFrame(bar)
             let clicked = (lastDown ?? CGEvent(source: nil)?.location).flatMap { point in add?.insetBy(dx: -20, dy: -20).contains(point) } ?? false
             bar.overlay.newSpaceX = clicked ? add.map { $0.midX - bar.area.minX } : nil
             let start = CACurrentMediaTime()
@@ -715,7 +765,7 @@ final class MissionControlLabel {
         let desktop = Int(CGWindowLevelForKey(.desktopWindow))
         let center = CGPoint(x: thumbnail.midX + bar.area.minX, y: thumbnail.midY + bar.area.minY)
         for info in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [] {
-            guard (info[kCGWindowOwnerName as String] as? String) == "Dock",
+            guard let owner = info[kCGWindowOwnerName as String] as? String, MissionControlTree.wallpaperOwners.contains(owner),
                   let layer = info[kCGWindowLayer as String] as? Int, layer < desktop,
                   let bounds = info[kCGWindowBounds as String],
                   let rect = CGRect(dictionaryRepresentation: bounds as! CFDictionary),
@@ -1007,17 +1057,17 @@ final class MissionControlLabel {
 
     /// Finds each display's bar in the Dock's accessibility tree.
     private func hasSpacesBar() -> Bool {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return false }
+        guard let root = MissionControlTree.root else { return false }
         func search(_ element: AXUIElement, _ depth: Int) -> Bool {
             if Self.string(element, kAXIdentifierAttribute) == "mc.spaces.list" { return true }
             return depth < 6 && (Self.children(element) ?? []).contains { search($0, depth + 1) }
         }
-        return search(AXUIElementCreateApplication(dock.processIdentifier), 0)
+        return search(root, 0)
     }
 
     private func findLists() {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
-        var queue: [(AXUIElement, Int, CGDirectDisplayID?)] = [(AXUIElementCreateApplication(dock.processIdentifier), 0, nil)]
+        guard let root = MissionControlTree.root else { return }
+        var queue: [(AXUIElement, Int, CGDirectDisplayID?)] = [(root, 0, nil)]
         while !queue.isEmpty {
             let (element, depth, above) = queue.removeFirst()
             let display = above ?? Displays.id(ofMissionControlPart: element)
@@ -1039,6 +1089,14 @@ final class MissionControlLabel {
     }
     private static func string(_ e: AXUIElement, _ name: String) -> String? { attr(e, name) as? String }
     private static func children(_ e: AXUIElement) -> [AXUIElement]? { attr(e, kAXChildrenAttribute) as? [AXUIElement] }
+    /// Where the + button is seen. macOS 27 reports a place off the screen, but
+    /// draws it at the right end of the bar, its middle 30 pt from the edge.
+    private func addButtonFrame(_ bar: Bar) -> CGRect? {
+        guard let button = bar.addButton else { return nil }
+        guard MissionControlTree.isInWindowManager else { return Self.frame(button) }
+        guard let whole = bar.list.flatMap(Self.frame) else { return nil }
+        return CGRect(x: bar.area.maxX - 50, y: whole.minY + 20, width: 40, height: max(whole.height - 40, 0))
+    }
     private static func frame(_ e: AXUIElement) -> CGRect? {
         // Both in one request: half the round trips to the Dock.
         var values: CFArray?
@@ -1143,7 +1201,8 @@ final class MissionControlLabel {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.isOpen else { return }
-                if let frame {
+                // macOS 27 ignores clicks we make in Mission Control.
+                if let frame, !MissionControlTree.isInWindowManager {
                     Self.log.notice("switch: press didn't close Mission Control, clicking the thumbnail")
                     self.leave("switching", to: staysOpen ? nil : highlight)
                     Self.click(at: CGPoint(x: frame.midX, y: frame.midY))

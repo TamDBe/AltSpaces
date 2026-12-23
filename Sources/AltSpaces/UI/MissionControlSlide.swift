@@ -50,14 +50,13 @@ final class MissionControlSlide {
         for label in labels() { place(label.view, 0) }
     }
 
-    /// The Dock's windows below the desktop level that belong to one Space.
+    /// The Dock's (macOS 27: WindowManager's) windows below the desktop level that belong to one Space.
     private func findWallpapers() {
         searched = CACurrentMediaTime()
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
         let desktop = Int(CGWindowLevelForKey(.desktopWindow))
         var found: [SkyLight.SpaceID: CGWindowID] = [:]
         for info in CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? [] {
-            guard (info[kCGWindowOwnerPID as String] as? pid_t) == dock.processIdentifier,
+            guard let owner = info[kCGWindowOwnerName as String] as? String, MissionControlTree.wallpaperOwners.contains(owner),
                   let layer = info[kCGWindowLayer as String] as? Int, layer < desktop,
                   let number = info[kCGWindowNumber as String] as? CGWindowID else { continue }
             let spaces = SkyLight.spaces(forWindows: [number])

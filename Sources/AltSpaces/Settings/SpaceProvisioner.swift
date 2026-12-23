@@ -41,7 +41,7 @@ final class SpaceProvisioner: ObservableObject {
         var incomplete = false
         if !missing.isEmpty {
             guard Accessibility.isTrusted else {
-                report("Can't add Spaces: AltSpaces needs Accessibility access (System Settings → Privacy & Security → Accessibility).")
+                report("Can't add Spaces: AltSpaces needs Accessibility access (System Settings → Privacy & Security → \(Accessibility.settingName)).")
                 return
             }
             let total = missing.values.reduce(0, +)
@@ -81,13 +81,12 @@ final class SpaceProvisioner: ObservableObject {
     /// Control closed on the way (or a press did nothing) it is opened again
     /// and the rest added, at most `maxRetries` times.
     private func addSpaces(_ counts: [Int: Int]) async -> Int {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
-            report("Can't add Spaces: the Dock isn't running.")
+        guard let root = MissionControlTree.root else {
+            report("Can't add Spaces: Mission Control isn't available.")
             return 0
         }
         let total = counts.values.reduce(0, +)
         let ids = displayIDs()
-        let root = AXUIElementCreateApplication(dock.processIdentifier)
         let guardUp = MissionControlGuard()
         guardUp.begin(total == 1 ? "Adding a Space…" : "Adding \(total) Spaces…")
         defer { guardUp.end() }
@@ -174,10 +173,10 @@ final class SpaceProvisioner: ObservableObject {
     func close(_ space: SpaceInfo) async -> String? {
         guard !isRunning else { return "AltSpaces is still working on your Spaces. Try again in a moment." }
         guard Accessibility.isTrusted else {
-            return "AltSpaces needs Accessibility access (System Settings → Privacy & Security → Accessibility)."
+            return "AltSpaces needs Accessibility access (System Settings → Privacy & Security → \(Accessibility.settingName))."
         }
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
-            return "The Dock isn't running."
+        guard let root = MissionControlTree.root else {
+            return "Mission Control isn't available."
         }
         isRunning = true
         defer { isRunning = false }
@@ -185,7 +184,6 @@ final class SpaceProvisioner: ObservableObject {
         guard canClose(space) else { return "macOS keeps at least one desktop on every display." }
 
         let ids = displayIDs()
-        let root = AXUIElementCreateApplication(dock.processIdentifier)
         let guardUp = MissionControlGuard()
         guardUp.begin(space.kind == .fullscreen ? "Leaving fullscreen…" : "Closing Space…")
         defer { guardUp.end() }
@@ -218,10 +216,9 @@ final class SpaceProvisioner: ObservableObject {
     /// Switches via the target display's AX thumbnail without moving the pointer.
     static func selectInMissionControl(_ space: SpaceInfo, reload: () -> [SpaceInfo]) async -> Bool {
         guard Accessibility.isTrusted, let display = Displays.id(of: space.displayUUID),
-              let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
+              let root = MissionControlTree.root
         else { return false }
 
-        let root = AXUIElementCreateApplication(dock.processIdentifier)
         let displays = [space.displayNumber: display]
         let openedHere = findList(in: root) == nil
         if openedHere { openMissionControl() }

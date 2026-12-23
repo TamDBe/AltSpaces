@@ -52,7 +52,7 @@ struct MenuView: View {
             Divider()
 
             if !state.accessibilityTrusted {
-                Button("Allow Accessibility Access…") { Accessibility.explainIfNeeded() }
+                Button("Allow Access…") { Accessibility.explainIfNeeded() }
                     .help("Needed for the names in Mission Control, the Space Switcher, and adding or closing Spaces")
             }
             if updater.isEnabled {

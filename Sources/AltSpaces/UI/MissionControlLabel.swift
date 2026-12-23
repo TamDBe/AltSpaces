@@ -1198,6 +1198,9 @@ final class MissionControlLabel {
             let result = AXUIElementPerformAction(bar.elements[index], kAXPressAction as CFString)
             Self.log.notice("switch: AXPress item \(index, privacy: .public) -> \(result.rawValue, privacy: .public)")
         }
+        if MissionControlTree.isInWindowManager, let home = bar.fullscreenHome, let target, target != home {
+            leaveFullscreen(home, on: bar.display, for: target, until: CACurrentMediaTime() + 2, fallback: fallback)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.isOpen else { return }
@@ -1215,6 +1218,25 @@ final class MissionControlLabel {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { fallback(target) }
                     }
                 }
+            }
+        }
+    }
+
+    /// On macOS 27, pressing a thumbnail after Mission Control was opened from a
+    /// fullscreen Space only closes it and goes back there (measured on 27.3.1).
+    /// Once that has happened, switch with the shortcut. The window server names
+    /// a desktop as current until then, so wait for the fullscreen Space.
+    private func leaveFullscreen(_ home: SkyLight.SpaceID, on display: String, for target: SkyLight.SpaceID,
+                                 until end: CFTimeInterval, fallback: @escaping (SkyLight.SpaceID) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, CACurrentMediaTime() < end else { return }
+                guard !self.isOpen, SkyLight.currentSpace(displayUUID: display) == home else {
+                    self.leaveFullscreen(home, on: display, for: target, until: end, fallback: fallback)
+                    return
+                }
+                Self.log.notice("switch: back on the fullscreen Space, using the shortcut")
+                fallback(target)
             }
         }
     }

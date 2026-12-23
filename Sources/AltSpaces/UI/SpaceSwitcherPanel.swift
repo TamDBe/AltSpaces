@@ -116,6 +116,9 @@ final class SpaceSwitcherController {
         bar?.expectOpening()
         startSessionIfNeeded()
         armed = true // a single tap goes to the next Space, as ⌘Tab does
+        // The shortcut needs ⌥ down. A quick tap may have let go of it while
+        // Mission Control was being asked to open: have poll() notice that.
+        modifierHeld = true
         expandBar(attempt: 0)
         stepWhenShown(since: CACurrentMediaTime())
     }

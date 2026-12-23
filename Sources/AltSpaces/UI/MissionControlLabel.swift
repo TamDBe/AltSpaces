@@ -18,7 +18,7 @@ final class MissionControlLabel {
     private static let log = Logger(subsystem: "app.altspaces.AltSpaces", category: "missioncontrol")
 
     /// On macOS 27, WindowManager owns the Mission Control accessibility tree.
-    static var ownerBundleIdentifier: String {
+    nonisolated static var ownerBundleIdentifier: String {
         if #available(macOS 27, *) { return "com.apple.WindowManager" }
         return "com.apple.dock"
     }
@@ -493,8 +493,9 @@ final class MissionControlLabel {
         if bars.contains(where: { $0.list == nil }) { findLists() }
         // Spaces can be added, removed and reordered while we're open.
         if CACurrentMediaTime() - spacesRead > 0.25 { readSpaces() }
+        let visibleThumbnails = visibleThumbnailFrames()
         for bar in bars {
-            track(bar)
+            track(bar, visibleThumbnails: visibleThumbnails)
             if closingSince != nil { return } // found out just now
         }
         finishDrop()
@@ -518,7 +519,24 @@ final class MissionControlLabel {
         spaces.filter { $0.space.displayUUID == bar.display }
     }
 
-    private func track(_ bar: Bar, again: Bool = false) {
+    /// WindowManager's AX frames on macOS 27 can describe the collapsed or
+    /// inset layout even while the full-size thumbnails are already visible.
+    private func visibleThumbnailFrames() -> [CGRect] {
+        guard #available(macOS 27, *), drag == nil, let pid = Self.owner?.processIdentifier,
+              let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+        else { return [] }
+
+        return windows.compactMap { window in
+            guard (window[kCGWindowOwnerPID as String] as? Int32) == pid,
+                  (window[kCGWindowLayer as String] as? Int) == 15,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  frame.height > BarItem.collapsedHeight else { return nil }
+            return frame
+        }.sorted { $0.minX < $1.minX }
+    }
+
+    private func track(_ bar: Bar, again: Bool = false, visibleThumbnails: [CGRect]? = nil) {
         guard var list = bar.list else { return }
         let looked = CACurrentMediaTime()
         var children = Self.children(list) ?? []
@@ -539,6 +557,12 @@ final class MissionControlLabel {
         }
         guard let entries = match(children, in: bar) else { return }
         let elements = children
+        let visibleFrames = (visibleThumbnails ?? visibleThumbnailFrames()).filter {
+            bar.area.contains(CGPoint(x: $0.midX, y: $0.midY))
+                && $0.minY < bar.area.minY + $0.height
+        }
+        // Pair by left-to-right order only when the entire row is available.
+        let useVisibleFrames = visibleFrames.count == elements.count
         bar.elements = elements
         if bar.globalFrames.count > elements.count { bar.globalFrames = [:] }
         bar.overlay.sinceLastRead = bar.readAt.map { CACurrentMediaTime() - $0 }
@@ -556,7 +580,7 @@ final class MissionControlLabel {
         }
         var out: [BarItem] = []
         for (index, (element, entry)) in zip(elements, entries).enumerated() {
-            guard var frame = Self.frame(element) else {
+            guard var frame = useVisibleFrames ? visibleFrames[index] : Self.frame(element) else {
                 // Not answering just now: leave it where it was.
                 if let old = bar.items.first(where: { $0.key == entry.key }) { out.append(old) }
                 continue
@@ -564,7 +588,7 @@ final class MissionControlLabel {
             // macOS 26 reports the collapsed titles one bar-height above where
             // they are drawn (32 pt above the display for a 40 pt bar): shift
             // them into the bar.
-            if frame.minY < bar.area.minY, let whole = Self.frame(list) { frame.origin.y += whole.height }
+            if !useVisibleFrames, frame.minY < bar.area.minY, let whole = Self.frame(list) { frame.origin.y += whole.height }
             bar.globalFrames[index] = frame
             let rect = frame.offsetBy(dx: -bar.area.minX, dy: -bar.area.minY)
             if rect.height <= BarItem.collapsedHeight { bar.collapsedRects[entry.key] = rect }

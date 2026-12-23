@@ -17,6 +17,16 @@ import os
 final class MissionControlLabel {
     private static let log = Logger(subsystem: "app.altspaces.AltSpaces", category: "missioncontrol")
 
+    /// On macOS 27, WindowManager owns the Mission Control accessibility tree.
+    static var ownerBundleIdentifier: String {
+        if #available(macOS 27, *) { return "com.apple.WindowManager" }
+        return "com.apple.dock"
+    }
+
+    static var owner: NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: ownerBundleIdentifier).first
+    }
+
     /// The display you're working on: the shortcut's keys act on its bar.
     var workingDisplay: () -> String? = { nil }
     /// Finds the screen for a display's UUID.
@@ -51,7 +61,7 @@ final class MissionControlLabel {
             forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            guard app?.bundleIdentifier == "com.apple.dock" else { return }
+            guard app?.bundleIdentifier == Self.ownerBundleIdentifier else { return }
             MainActor.assumeIsolated {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { self?.attach() } }
             }
@@ -82,7 +92,11 @@ final class MissionControlLabel {
         observer = nil
         pollTimer?.invalidate()
         pollTimer = nil
-        guard Accessibility.isTrusted, let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
+        guard Accessibility.isTrusted, let dock = Self.owner else { return }
+        if #available(macOS 27, *) {
+            startPolling()
+            return
+        }
         var created: AXObserver?
         let callback: AXObserverCallback = { _, _, notification, refcon in
             guard let refcon else { return }
@@ -108,11 +122,15 @@ final class MissionControlLabel {
         }
         if !ok {
             Self.log.notice("Dock notifications unavailable; watching Dock windows instead")
-            pollTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.poll() }
-            }
-            pollTimer?.tolerance = 0.05
+            startPolling()
         }
+    }
+
+    private func startPolling() {
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        pollTimer?.tolerance = 0.05
     }
 
     /// Open, but the Dock hasn't said so yet.
@@ -125,7 +143,7 @@ final class MissionControlLabel {
     /// fullscreen), so see if the Dock has a Spaces bar now.
     private func openEarly(since time: CFTimeInterval) {
         guard !isOpen else { return }
-        guard observer != nil, CACurrentMediaTime() - time < 0.2 else { didNotOpen(); return }
+        guard observer != nil || pollTimer != nil, CACurrentMediaTime() - time < 0.2 else { didNotOpen(); return }
         guard hasSpacesBar() else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
                 MainActor.assumeIsolated { self?.openEarly(since: time) }
@@ -135,6 +153,7 @@ final class MissionControlLabel {
         Self.log.notice("opening, noticed after \(Int((CACurrentMediaTime() - time) * 1000), privacy: .public) ms")
         openingSince = time
         setOpen(true)
+        guard observer != nil else { return }
         awaitsConfirmation = true
         let generation = self.generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -244,9 +263,19 @@ final class MissionControlLabel {
 
     private func poll() {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        let open = list.contains {
-            ($0[kCGWindowOwnerName as String] as? String) == "Dock"
-                && ($0[kCGWindowLayer as String] as? Int) == 18
+        let open: Bool
+        if #available(macOS 27, *) {
+            let ownerPID = Self.owner?.processIdentifier
+            let hasOverviewWindow = ownerPID != nil && list.contains {
+                ($0[kCGWindowOwnerPID as String] as? Int32) == ownerPID
+                    && ($0[kCGWindowLayer as String] as? Int) == 19
+            }
+            open = (hasOverviewWindow || isOpen) && hasSpacesBar()
+        } else {
+            open = list.contains {
+                ($0[kCGWindowOwnerName as String] as? String) == "Dock"
+                    && ($0[kCGWindowLayer as String] as? Int) == 18
+            }
         }
         if open != isOpen {
             Self.log.notice("dock window poll: open=\(open, privacy: .public)")
@@ -1007,7 +1036,7 @@ final class MissionControlLabel {
 
     /// Finds each display's bar in the Dock's accessibility tree.
     private func hasSpacesBar() -> Bool {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return false }
+        guard let dock = Self.owner else { return false }
         func search(_ element: AXUIElement, _ depth: Int) -> Bool {
             if Self.string(element, kAXIdentifierAttribute) == "mc.spaces.list" { return true }
             return depth < 6 && (Self.children(element) ?? []).contains { search($0, depth + 1) }
@@ -1016,7 +1045,7 @@ final class MissionControlLabel {
     }
 
     private func findLists() {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
+        guard let dock = Self.owner else { return }
         var queue: [(AXUIElement, Int, CGDirectDisplayID?)] = [(AXUIElementCreateApplication(dock.processIdentifier), 0, nil)]
         while !queue.isEmpty {
             let (element, depth, above) = queue.removeFirst()

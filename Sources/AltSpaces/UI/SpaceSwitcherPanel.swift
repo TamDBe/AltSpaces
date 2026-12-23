@@ -98,7 +98,7 @@ final class SpaceSwitcherController {
                 startSessionIfNeeded()
                 armed = true
                 bar?.stepHighlight(id == 1 ? 1 : -1)
-            } else {
+            } else if pollTimer == nil {
                 openMissionControl()
             }
         case 10: armed = true; bar?.stepHighlight(-1)
@@ -286,7 +286,7 @@ final class SpaceSwitcherController {
             MainActor.assumeIsolated {
                 guard let self, self.pollTimer != nil, self.bar?.isExpanded != true else { return }
                 if let point = self.barCenter(),
-                   let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first {
+                   let dock = MissionControlLabel.owner {
                     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
                             mouseButton: .left)?.postToPid(dock.processIdentifier)
                     Self.log.notice("asked the Dock to expand the bar, attempt \(attempt, privacy: .public)")
@@ -298,7 +298,7 @@ final class SpaceSwitcherController {
 
     /// Middle of Mission Control's Spaces bar, in global (top-left) coordinates.
     private func barCenter() -> CGPoint? {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
+        guard let dock = MissionControlLabel.owner
         else { return nil }
         var other: CGPoint?
         var queue: [(AXUIElement, Int, CGDirectDisplayID?)] = [(AXUIElementCreateApplication(dock.processIdentifier), 0, nil)]

@@ -81,7 +81,7 @@ final class SpaceProvisioner: ObservableObject {
     /// Control closed on the way (or a press did nothing) it is opened again
     /// and the rest added, at most `maxRetries` times.
     private func addSpaces(_ counts: [Int: Int]) async -> Int {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
+        guard let dock = MissionControlLabel.owner else {
             report("Can't add Spaces: the Dock isn't running.")
             return 0
         }
@@ -176,7 +176,7 @@ final class SpaceProvisioner: ObservableObject {
         guard Accessibility.isTrusted else {
             return "AltSpaces needs Accessibility access (System Settings → Privacy & Security → Accessibility)."
         }
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
+        guard let dock = MissionControlLabel.owner else {
             return "The Dock isn't running."
         }
         isRunning = true
@@ -218,7 +218,7 @@ final class SpaceProvisioner: ObservableObject {
     /// Switches via the target display's AX thumbnail without moving the pointer.
     static func selectInMissionControl(_ space: SpaceInfo, reload: () -> [SpaceInfo]) async -> Bool {
         guard Accessibility.isTrusted, let display = Displays.id(of: space.displayUUID),
-              let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
+              let dock = MissionControlLabel.owner
         else { return false }
 
         let root = AXUIElementCreateApplication(dock.processIdentifier)

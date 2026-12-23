@@ -26,6 +26,6 @@ Keep track of your spaces as you swipe through them. Turn on **Show Desktop Labe
 
 ## Troubleshooting
 
-- **⌥ Tab does nothing.** In **Settings → Switcher**, turn on **Space Switcher** and check the selected shortcut. If the AltSpaces menu shows **Allow Accessibility Access…**, select it and enable AltSpaces in macOS System Settings.
+- **⌥ Tab does nothing.** In **Settings → Switcher**, turn on **Space Switcher** and check the selected shortcut. If the AltSpaces menu shows **Allow Access…**, select it and enable AltSpaces in System Settings → Privacy & Security. On macOS 27.3 and later it is listed under **System & App Protection Override** rather than Accessibility, and needs access to all apps.
 - **Names are missing in Mission Control.** Check Accessibility access and turn on **Show Space names in Mission Control** in **Settings → Switcher**. For full-screen apps, also turn on **Show full-screen app names**.
 - **Mission Control names look slightly out of place.** Label placement was tested on macOS 26 Tahoe and may be slightly off on macOS 14 Sonoma or macOS 15 Sequoia. You can still use **Show Desktop Label** to see the current Space’s name.

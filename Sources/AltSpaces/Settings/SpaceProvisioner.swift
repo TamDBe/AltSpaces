@@ -40,7 +40,7 @@ final class SpaceProvisioner: ObservableObject {
         var incomplete = false
         if !missing.isEmpty {
             guard Accessibility.isTrusted else {
-                report("Can't add Spaces: AltSpaces needs Accessibility access (System Settings → Privacy & Security → Accessibility).")
+                report("Can't add Spaces: AltSpaces needs Accessibility access (System Settings → Privacy & Security → \(Accessibility.settingName)).")
                 return
             }
             let total = missing.values.reduce(0, +)
@@ -79,13 +79,12 @@ final class SpaceProvisioner: ObservableObject {
     /// Control closed on the way (or a press did nothing) it is opened again
     /// and the rest added, at most `maxRetries` times.
     private func addSpaces(_ counts: [Int: Int]) async -> Int {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
-            report("Can't add Spaces: the Dock isn't running.")
+        guard let root = MissionControlTree.root else {
+            report("Can't add Spaces: Mission Control isn't available.")
             return 0
         }
         let total = counts.values.reduce(0, +)
         let ids = displayIDs()
-        let root = AXUIElementCreateApplication(dock.processIdentifier)
         let guardUp = MissionControlGuard()
         guardUp.begin(total == 1 ? "Adding a Space…" : "Adding \(total) Spaces…")
         defer { guardUp.end() }
@@ -129,7 +128,7 @@ final class SpaceProvisioner: ObservableObject {
     /// picks in the display's part of it. Waits up to ~2 s.
     private func openAndFind(on display: Int, ids: [Int: CGDirectDisplayID]?, in root: AXUIElement,
                              cancel: MissionControlGuard, find: (AXUIElement) -> AXUIElement?) async -> AXUIElement? {
-        if Self.findList(in: root) == nil { openMissionControl() }
+        if Self.findList(in: root) == nil { Self.openMissionControl() }
         for _ in 0..<40 where !cancel.isCancelled {
             if let found = Self.missionControl(in: root, on: ids?[display], of: ids).flatMap(find) { return found }
             try? await Task.sleep(for: .milliseconds(50))
@@ -152,7 +151,7 @@ final class SpaceProvisioner: ObservableObject {
 
     /// Opening Mission Control toggles it, so only do that while it is open.
     private func closeMissionControl(in root: AXUIElement) {
-        if Self.findList(in: root) != nil { openMissionControl() }
+        if Self.findList(in: root) != nil { Self.openMissionControl() }
     }
 
     // MARK: Closing a Space
@@ -172,10 +171,10 @@ final class SpaceProvisioner: ObservableObject {
     func close(_ space: SpaceInfo) async -> String? {
         guard !isRunning else { return "AltSpaces is still working on your Spaces. Try again in a moment." }
         guard Accessibility.isTrusted else {
-            return "AltSpaces needs Accessibility access (System Settings → Privacy & Security → Accessibility)."
+            return "AltSpaces needs Accessibility access (System Settings → Privacy & Security → \(Accessibility.settingName))."
         }
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
-            return "The Dock isn't running."
+        guard let root = MissionControlTree.root else {
+            return "Mission Control isn't available."
         }
         isRunning = true
         defer { isRunning = false }
@@ -183,7 +182,6 @@ final class SpaceProvisioner: ObservableObject {
         guard canClose(space) else { return "macOS keeps at least one desktop on every display." }
 
         let ids = displayIDs()
-        let root = AXUIElementCreateApplication(dock.processIdentifier)
         let guardUp = MissionControlGuard()
         guardUp.begin(space.kind == .fullscreen ? "Leaving fullscreen…" : "Closing Space…")
         defer { guardUp.end() }
@@ -193,7 +191,7 @@ final class SpaceProvisioner: ObservableObject {
         while !closed, !guardUp.isCancelled, attempt <= Self.maxRetries {
             attempt += 1
             thumbnail = await openAndFind(on: space.displayNumber, ids: ids, in: root, cancel: guardUp) { part in
-                Self.findList(in: part).flatMap { self.thumbnail(of: space, in: $0) }
+                Self.findList(in: part).flatMap { Self.thumbnail(of: space, in: $0, spaces: self.monitor.snapshot().spaces) }
             }
             guard let thumbnail else { break } // not there, or the bar doesn't match: never guess
             // Its result says little: the Dock may answer late. Look for the Space instead.
@@ -213,10 +211,41 @@ final class SpaceProvisioner: ObservableObject {
         return thumbnail == nil ? "Couldn't find it in Mission Control." : "macOS didn't close it."
     }
 
+    /// Switches via the target display's AX thumbnail without moving the pointer.
+    static func selectInMissionControl(_ space: SpaceInfo, reload: () -> [SpaceInfo]) async -> Bool {
+        guard Accessibility.isTrusted, let display = Displays.id(of: space.displayUUID),
+              let root = MissionControlTree.root
+        else { return false }
+
+        let displays = [space.displayNumber: display]
+        let openedHere = findList(in: root) == nil
+        if openedHere { openMissionControl() }
+        defer {
+            if openedHere, !Task.isCancelled, findList(in: root) != nil { openMissionControl() }
+        }
+
+        for _ in 0..<40 {
+            guard !Task.isCancelled else { return false }
+            if let part = missionControl(in: root, on: display, of: displays),
+               let list = findList(in: part),
+               let thumbnail = thumbnail(of: space, in: list, spaces: reload()) {
+                AXUIElementPerformAction(thumbnail, kAXPressAction as CFString)
+                for _ in 0..<20 {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled else { return false }
+                    if reload().contains(where: { $0.id == space.id && $0.isCurrent }) { return true }
+                }
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
     /// The Space's thumbnail, only if the bar clearly matches the window
     /// server's list: the wrong Space must never be closed.
-    private func thumbnail(of space: SpaceInfo, in list: AXUIElement) -> AXUIElement? {
-        let spaces = monitor.snapshot().spaces.filter { $0.displayUUID == space.displayUUID && ($0.kind == .desktop || $0.kind == .fullscreen) }
+    private static func thumbnail(of space: SpaceInfo, in list: AXUIElement, spaces: [SpaceInfo]) -> AXUIElement? {
+        let spaces = spaces.filter { $0.displayUUID == space.displayUUID && ($0.kind == .desktop || $0.kind == .fullscreen) }
         let thumbnails = Self.children(list)
         guard thumbnails.count == spaces.count, let index = spaces.firstIndex(where: { $0.id == space.id }) else { return nil }
         // Desktops are titled "Desktop 2" (in the user's language).
@@ -275,7 +304,7 @@ final class SpaceProvisioner: ObservableObject {
         }
     }
 
-    private func openMissionControl() {
+    private static func openMissionControl() {
         let url = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }

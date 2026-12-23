@@ -11,7 +11,8 @@ import os
 /// "Move left/right a space" (Ctrl+←/→, on by default).
 ///
 /// Those step through the Spaces of the display the pointer is on. For another
-/// display it swipes there instead, which leaves the pointer where it is.
+/// display it swipes there instead, which leaves the pointer where it is. macOS 27
+/// ignores such swipes, so there it picks the Space in Mission Control.
 @MainActor
 enum SpaceSwitcher {
     private static let log = Logger(subsystem: "app.altspaces.AltSpaces", category: "switch")
@@ -32,7 +33,16 @@ enum SpaceSwitcher {
         }
         let delta = to - from
         if let area = displayArea(target.displayUUID), let pointer = CGEvent(source: nil)?.location, !area.contains(pointer) {
-            swipe(to: target, steps: delta, at: CGPoint(x: area.midX, y: area.midY), reload: reload)
+            if #available(macOS 27, *) {
+                swiping?.cancel()
+                swiping = Task { @MainActor in
+                    if await SpaceProvisioner.selectInMissionControl(target, reload: reload) || Task.isCancelled { return }
+                    log.error("Mission Control did not switch to the requested Space")
+                    NSSound.beep()
+                }
+            } else {
+                swipe(to: target, steps: delta, at: CGPoint(x: area.midX, y: area.midY), reload: reload)
+            }
             return
         }
         let step = shortcut(id: delta < 0 ? 79 : 81, fallback: Shortcut(

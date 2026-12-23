@@ -127,7 +127,7 @@ struct SwitcherSettingsTab: View {
                 Toggle("Show full-screen app names", isOn: $settings.showFullscreenInMissionControl)
                     .disabled(!settings.showInMissionControl)
             } footer: {
-                Footnote("Needs Accessibility access, as does the Space Switcher.")
+                Footnote("Needs access in Privacy & Security → \(Accessibility.settingName), as does the Space Switcher.")
             }
         }
         .formStyle(.grouped)

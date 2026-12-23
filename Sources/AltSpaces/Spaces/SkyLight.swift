@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import QuartzCore
+import os
 
 /// Thin, defensive bindings to the private SkyLight (CGS/SLS) window-server API.
 ///
@@ -66,6 +67,23 @@ enum SkyLight {
             DispatchQueue.main.async { MainActor.assumeIsolated { SkyLight.spaceCreated?(time) } }
         }, 1327, nil)
     }
+
+    @MainActor private static var windowCreated: (() -> Void)?
+
+    /// Calls `handler` after any app made windows, once for a bunch of them.
+    @MainActor static func onWindowCreated(_ handler: @escaping () -> Void) {
+        let first = windowCreated == nil
+        windowCreated = handler
+        guard first, let registerNotifyFn else { return }
+        _ = registerNotifyFn(connection, { _, _, _, _, _ in
+            guard !SkyLight.windowsPending.withLock({ pending in defer { pending = true }; return pending }) else { return }
+            DispatchQueue.main.async {
+                SkyLight.windowsPending.withLock { $0 = false }
+                MainActor.assumeIsolated { SkyLight.windowCreated?() }
+            }
+        }, 1325, nil)
+    }
+    private static let windowsPending = OSAllocatedUnfairLock(initialState: false)
 
     // MARK: - Reads
 

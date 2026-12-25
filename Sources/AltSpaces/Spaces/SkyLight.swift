@@ -152,6 +152,14 @@ enum SkyLight {
         return frame
     }
 
+    private typealias DisplayForSpaceFn = @convention(c) (ConnectionID, SpaceID) -> Unmanaged<CFString>?
+    private static let displayForSpaceFn = symbol("SLSCopyManagedDisplayForSpace", as: DisplayForSpaceFn.self)
+
+    /// The UUID of the display a Space is on, sooner than managedDisplaySpaces tells.
+    static func display(ofSpace id: SpaceID) -> String? {
+        displayForSpaceFn?(connection, id)?.takeRetainedValue() as String?
+    }
+
     /// Spaces a set of windows belong to. Mask 0x7 = all spaces (current, other, user).
     static func spaces(forWindows windowIDs: [CGWindowID]) -> [SpaceID] {
         guard let fn = copySpacesForWindowsFn, !windowIDs.isEmpty else { return [] }

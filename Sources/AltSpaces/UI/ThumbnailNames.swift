@@ -207,8 +207,14 @@ final class ThumbnailNames {
     // MARK: New desktops
 
     private func added(_ id: SkyLight.SpaceID, attempt: Int = 0) {
-        guard SettingsStore.shared.showInMissionControl, strips[id] == nil else { return }
+        guard SettingsStore.shared.showInMissionControl else { return }
         let began = CACurrentMediaTime()
+        // First of all: Mission Control may look what's on it any moment, and
+        // fades in what comes later.
+        if attempt == 0, let display = SkyLight.display(ofSpace: id), let spare = spares.removeValue(forKey: display) {
+            SkyLight.moveWindows(spare.ids, toSpace: id)
+            strips[id] = spare
+        }
         let all = spaces()
         guard let space = all.first(where: { $0.id == id }) else {
             // Not listed yet.
@@ -219,15 +225,9 @@ final class ThumbnailNames {
             return
         }
         guard Self.isNamed(space), let screen = screenForDisplay(space.displayUUID) else { return }
-        let (name, style) = name(space), wanted = look(name: name, style: style, screen: screen)
-        if let spare = spares.removeValue(forKey: space.displayUUID) {
-            SkyLight.moveWindows(spare.ids, toSpace: id)
-            strips[id] = spare
-            if spare.look != wanted, !redraw(spare, wanted, on: nil) { show(wanted, on: space) } else { settle(id) }
-            CATransaction.flush()
-        } else {
-            show(wanted, on: space)
-        }
+        let (name, style) = name(space)
+        show(look(name: name, style: style, screen: screen), on: space)
+        CATransaction.flush()
         Self.log.notice("desktop \(id) named after \((CACurrentMediaTime() - began) * 1000, privacy: .public) ms, attempt \(attempt)")
         // The numbers of the desktops after it change, and the next may follow at once.
         DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.update() } }

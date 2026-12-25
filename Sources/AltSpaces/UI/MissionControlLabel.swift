@@ -718,10 +718,12 @@ final class MissionControlLabel {
     private var spacesRead: CFTimeInterval = 0
 
     private func readSpaces() {
-        let before = Set(spaces.map(\.space.id))
+        let order = spaces.map(\.space.id), before = Set(order)
         spaces = spacesForBars()
         spacesRead = CACurrentMediaTime()
-        guard isOpen, !before.isEmpty, before != Set(spaces.map(\.space.id)) else { return }
+        // On macOS 27 names are in the thumbnails, and "Desktop 2" may be another now.
+        let isReordered = follower != nil && order != spaces.map(\.space.id)
+        guard isOpen, !before.isEmpty, isReordered || before != Set(spaces.map(\.space.id)) else { return }
         // Not now: the labels in the bar have to set off first.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             MainActor.assumeIsolated { self?.spacesChanged() }
@@ -2139,7 +2141,7 @@ private final class SpacesBarOverlay: NSView {
         withoutActions {
             l.item = item
             l.bounds = CGRect(origin: .zero, size: item.rect.size)
-            if !(isFollowed && item.isThumbnail) { l.position = CGPoint(x: item.rect.midX, y: item.rect.midY) }
+            l.position = CGPoint(x: item.rect.midX, y: item.rect.midY)
             // Like Mission Control's frame around the current Space: a border
             // hugging the thumbnail, in ⌘Tab's translucent white.
             let width: CGFloat = item.isThumbnail ? 4 : 3

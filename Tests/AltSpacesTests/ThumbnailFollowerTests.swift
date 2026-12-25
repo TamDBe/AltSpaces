@@ -68,38 +68,16 @@ final class ThumbnailFollowerTests: XCTestCase {
         XCTAssertEqual(ThumbnailPairing.windows(windows, in: lower).map(\.id), [2])
     }
 
-    func testAPickedSpaceCoversTheBarOnceItHasGrown() {
-        var zoom = ThumbnailFollower.Zoom()
-        func after(_ widths: [CGFloat]) -> Bool {
-            widths.forEach { zoom.move(to: $0, of: 3008) }
-            return zoom.isGrown
+    /// Mission Control was opened from a fullscreen app.
+    func testAFullscreenSpaceHasAllButShrunk() {
+        let area = CGRect(x: 0, y: 0, width: 3008, height: 1692), thumbnail = window(10, x: 690) // its picture is 140 wide
+        func hasShrunk(_ width: CGFloat, x: CGFloat = 600) -> Bool {
+            ThumbnailFollower.hasShrunk(in: area, fronts: [CGRect(x: x, y: 40, width: width, height: width * 0.56)], thumbnails: [thumbnail])
         }
-        XCTAssertFalse(after([3008, 3008]), "Mission Control is just open")
-        XCTAssertFalse(after([160, 199, 1766, 3006]))
-        XCTAssertTrue(after([3008, 3008]))
-        // Opened from a fullscreen app, which shrinks into its thumbnail; then
-        // the desktop behind it is all there is.
-        zoom = .init()
-        XCTAssertFalse(after([3008, 2900, 1200, 160, 160, 3008]))
-    }
-
-    /// The way of a thumbnail as the bar opens, as measured.
-    func testForeseesTheNextFrame() throws {
-        let way: [CGFloat] = [-65, -62, -55, -46, -37, -27, -18, -10, -3, 3, 8, 12, 15.5, 18.5, 21]
-        var trail = ThumbnailFollower.Trail(CGPoint(x: 0, y: way[0]))
-        XCTAssertNil(trail.foreseen())
-        for (now, next) in zip(way.dropFirst(), way.dropFirst(2)) {
-            trail.move(to: CGPoint(x: 0, y: now))
-            XCTAssertEqual(try XCTUnwrap(trail.foreseen()).y, next, accuracy: 3)
-        }
-    }
-
-    func testForeseesAfterMissedFrames() throws {
-        var trail = ThumbnailFollower.Trail(CGPoint(x: 0, y: 0))
-        trail.move(to: CGPoint(x: 30, y: 0), after: 3) // 10 each, not one leap of 30
-        XCTAssertEqual(try XCTUnwrap(trail.foreseen()).x, 40, accuracy: 0.01)
-        XCTAssertEqual(try XCTUnwrap(trail.foreseen(after: 2)).x, 50, accuracy: 0.01)
-        trail.move(to: CGPoint(x: 30, y: 0))
-        XCTAssertNil(trail.foreseen(), "at rest")
+        XCTAssertFalse(hasShrunk(3008, x: 0))
+        XCTAssertFalse(hasShrunk(700))
+        XCTAssertTrue(hasShrunk(200))
+        XCTAssertFalse(hasShrunk(200, x: -900), "on another display")
+        XCTAssertFalse(ThumbnailFollower.hasShrunk(in: area, fronts: [CGRect(x: 0, y: 0, width: 160, height: 90)], thumbnails: []))
     }
 }

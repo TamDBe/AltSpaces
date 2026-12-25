@@ -11,6 +11,8 @@ final class AppState: ObservableObject {
     let missionControlLabel = MissionControlLabel()
     let spaceSwitcher = SpaceSwitcherController()
     let missionControlSlide = MissionControlSlide()
+    /// The names in Mission Control's thumbnails on macOS 27.
+    let thumbnailNames = ThumbnailNames()
     private let menuBarNames: MenuBarNames
     private let menuBarRightClick = MenuBarRightClick()
     private let menuBarToolTip = MenuBarToolTip()
@@ -48,11 +50,19 @@ final class AppState: ObservableObject {
             guard let self else { return }
             self.flashCoordinator.willRevealDesktops(on: displays, spaces: self.monitor.spaces)
         }
+        thumbnailNames.screenForDisplay = { [weak self] in self?.desktopLabels.screen(forDisplay: $0) }
+        thumbnailNames.spaces = { [weak self] in self?.monitor.snapshot().spaces ?? [] }
+        thumbnailNames.name = { [weak self] in (self?.store.displayName(for: $0) ?? "", self?.store.style(for: $0)) }
+        thumbnailNames.isMissionControlOpen = { [weak self] in self?.missionControlLabel.isOpen ?? false }
+        missionControlLabel.windowsCreated = { [weak self] in self?.thumbnailNames.checkSoon() }
+        missionControlLabel.revealsName = { [weak self] in self?.thumbnailNames.reveal(on: $0) ?? {} }
+        missionControlLabel.hideName = { [weak self] in self?.thumbnailNames.hide(on: $0) }
         switchHUD.isMissionControlOpen = { [weak self] in self?.missionControlLabel.isOpen ?? false }
         // A Space added in Mission Control gets its labels right away, to slide
         // in with it when you go there next.
         missionControlLabel.spacesChanged = { [weak self] in
             guard let self, !self.provisioner.isRunning else { return }
+            self.thumbnailNames.update()
             let (spaces, current) = self.monitor.snapshot()
             self.desktopLabels.update(spaces: spaces, current: current, store: self.store)
             self.flashCoordinator.spacesDidChange(spaces)
@@ -191,7 +201,13 @@ final class AppState: ObservableObject {
                 guard let self else { return }
                 self.desktopLabels.update(spaces: spaces, current: current, store: self.store)
                 self.flashCoordinator.spacesDidChange(spaces)
+                self.thumbnailNames.start() // once there are Spaces and screens
+                self.thumbnailNames.update()
             }
+            .store(in: &cancellables)
+        settings.objectWillChange
+            .debounce(for: .milliseconds(100), scheduler: RunLoop.main) // sliders send many
+            .sink { [weak self] _ in self?.thumbnailNames.update() }
             .store(in: &cancellables)
         store.$profiles
             .dropFirst()
@@ -235,5 +251,6 @@ final class AppState: ObservableObject {
         desktopLabels.update(spaces: monitor.spaces, current: monitor.current, store: store)
         flashCoordinator.spacesDidChange(monitor.spaces) // names and styles
         missionControlLabel.refresh()
+        thumbnailNames.update()
     }
 }

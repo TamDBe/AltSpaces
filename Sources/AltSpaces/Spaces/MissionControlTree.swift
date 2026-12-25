@@ -93,6 +93,8 @@ enum MissionControlTree {
         return CGRect(x: thumbnail.minX + margin, y: thumbnail.minY + margin,
                       width: thumbnail.width - 2 * margin, height: thumbnail.height - margin - titleMargin)
     }
+    /// How high the picture is, on every display.
+    static let pictureHeight: CGFloat = 90
     private static let margin: CGFloat = 15
     private static let titleMargin: CGFloat = 24
 }

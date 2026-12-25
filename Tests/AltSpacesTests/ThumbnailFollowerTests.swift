@@ -83,71 +83,23 @@ final class ThumbnailFollowerTests: XCTestCase {
         XCTAssertFalse(after([3008, 2900, 1200, 160, 160, 3008]))
     }
 
-    /// A thumbnail's spring as measured on macOS 27.3.1, read once per frame:
-    /// when its name may show, and how far it still has to go then.
-    private func way(from: CGFloat, to: CGFloat, missing: Set<Int> = []) -> (shownAt: TimeInterval?, left: CGFloat) {
-        var rest = ThumbnailFollower.Stillness()
-        for i in 0..<30 { rest.see(CGPoint(x: from, y: 0), at: Double(i - 30) / 60) }
-        XCTAssertTrue(rest.isStill(target: nil))
-        var hasLeft = false
-        for i in 1..<60 where !missing.contains(i) {
-            let t = Double(i) / 60, u = 2 * .pi / 0.37 * t
-            let x = to + (from - to) * (1 + u) * exp(-u)
-            rest.see(CGPoint(x: x.rounded(), y: 0), at: t)
-            let isStill = rest.isStill(target: CGPoint(x: to, y: 0))
-            if !isStill { hasLeft = true }
-            if hasLeft, isStill { return (t, abs(x - to)) }
+    /// The way of a thumbnail as the bar opens, as measured.
+    func testForeseesTheNextFrame() throws {
+        let way: [CGFloat] = [-65, -62, -55, -46, -37, -27, -18, -10, -3, 3, 8, 12, 15.5, 18.5, 21]
+        var trail = ThumbnailFollower.Trail(CGPoint(x: 0, y: way[0]))
+        XCTAssertNil(trail.foreseen())
+        for (now, next) in zip(way.dropFirst(), way.dropFirst(2)) {
+            trail.move(to: CGPoint(x: 0, y: now))
+            XCTAssertEqual(try XCTUnwrap(trail.foreseen()).y, next, accuracy: 3)
         }
-        return (nil, 0)
     }
 
-    func testANameShowsOnlyOnceItsThumbnailHasArrived() throws {
-        for (from, to) in [(CGFloat(1600), CGFloat(1504)), (0, 110), (0, 14)] {
-            let (time, left) = way(from: from, to: to)
-            XCTAssertLessThanOrEqual(left, 2)
-            XCTAssertLessThan(try XCTUnwrap(time), 0.5)
-        }
-        // Mission Control skips frames now and then.
-        XCTAssertLessThan(way(from: 1600, to: 1504, missing: [2, 3, 6, 7, 8]).left, 2)
-    }
-
-    func testANameGoesWithItsThumbnailsFirstStep() {
-        var rest = ThumbnailFollower.Stillness()
-        for i in 0...12 { rest.see(CGPoint(x: 1600, y: 73), at: Double(i) / 60) }
-        XCTAssertTrue(rest.isStill(target: nil))
-        rest.see(CGPoint(x: 1597, y: 73), at: 1.15) // not looked at in between
-        XCTAssertFalse(rest.isStill(target: CGPoint(x: 1600, y: 73), isShown: true))
-    }
-
-    /// The last points of the way: once there, a name doesn't come and go.
-    func testANameStaysAsItsThumbnailSettles() {
-        var rest = ThumbnailFollower.Stillness()
-        let place = CGPoint(x: 1600, y: 73)
-        for (i, off) in [CGFloat(3), 2, 1, 1, 1].enumerated() { rest.see(CGPoint(x: 1600 - off, y: 73 - off), at: Double(i) / 60) }
-        XCTAssertTrue(rest.isStill(target: place))
-        rest.see(place, at: 5.0 / 60)
-        XCTAssertTrue(rest.isStill(target: place, isShown: true))
-    }
-
-    func testALateAnswerDoesNotMeanItStands() {
-        var rest = ThumbnailFollower.Stillness()
-        let place = CGPoint(x: 1600, y: 73)
-        rest.see(CGPoint(x: 1590, y: 60), at: 0)
-        rest.see(CGPoint(x: 1598, y: 71), at: 0.016)
-        XCTAssertFalse(rest.isStill(target: place))
-        rest.see(CGPoint(x: 1600, y: 73), at: 0.2)
-        XCTAssertFalse(rest.isStill(target: place), "it came just now, for all we know")
-        rest.see(CGPoint(x: 1600, y: 73), at: 0.26)
-        XCTAssertTrue(rest.isStill(target: place))
-    }
-
-    func testAThumbnailAwayFromItsPlaceIsGivenLonger() {
-        var rest = ThumbnailFollower.Stillness()
-        let start = CGPoint(x: 1500, y: -37), place = CGPoint(x: 1600, y: 73)
-        for i in 0...6 { rest.see(start, at: Double(i) / 60) }
-        XCTAssertFalse(rest.isStill(target: place), "about to set off")
-        XCTAssertFalse(ThumbnailFollower.Stillness().isStill(target: nil), "never seen")
-        for i in 7...12 { rest.see(start, at: Double(i) / 60) }
-        XCTAssertTrue(rest.isStill(target: place), "that place was wrong")
+    func testForeseesAfterMissedFrames() throws {
+        var trail = ThumbnailFollower.Trail(CGPoint(x: 0, y: 0))
+        trail.move(to: CGPoint(x: 30, y: 0), after: 3) // 10 each, not one leap of 30
+        XCTAssertEqual(try XCTUnwrap(trail.foreseen()).x, 40, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(trail.foreseen(after: 2)).x, 50, accuracy: 0.01)
+        trail.move(to: CGPoint(x: 30, y: 0))
+        XCTAssertNil(trail.foreseen(), "at rest")
     }
 }

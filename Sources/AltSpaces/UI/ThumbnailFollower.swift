@@ -1,26 +1,18 @@
 import AppKit
-import Carbon.HIToolbox
 import QuartzCore
-import os
 
-/// Puts the names on Mission Control's thumbnails on macOS 27.
+/// Keeps the names on Mission Control's thumbnails on macOS 27.
 ///
 /// There every thumbnail is a window of WindowManager, and the window server
 /// tells where it is at any moment, while it moves too. (Up to macOS 26 only
 /// where it will end up is known, and SpacesBarOverlay plays the same motion.)
+/// So each label simply goes where its thumbnail's window is, once per frame.
 ///
-/// A name shows only while its thumbnail stands still. Names that moved along
-/// never quite stayed on them (measured on macOS 27.3.1):
-/// - In about half of all openings macOS holds back what we draw until the
-///   thumbnails have arrived, 0.6 s later: names stood somewhere, then leapt.
-/// - The thumbnails themselves skip frames in about half of their moves, by up to
-///   9 pt, so not even the very same motion stays on them.
-/// Drawn this way, a name that is held back is late, but not out of place.
-///
-/// On a thread of its own, as the main thread is busy just when it matters.
+/// Measured on macOS 27.3.1: a window's new place can be read 1–2 ms into a
+/// frame, and is seen two frames later, as is what we draw in that same frame. So
+/// reading a little into the frame and drawing at once puts both on screen
+/// together. On a thread of its own, as the main thread is busy just then.
 final class ThumbnailFollower: NSObject, @unchecked Sendable {
-    private static let log = Logger(subsystem: "app.altspaces.AltSpaces", category: "thumbnails")
-
     struct Thumbnail: Equatable {
         let id: CGWindowID
         /// Global, origin at the top left. Its middle is exact, its edges are rounded outward.
@@ -56,8 +48,6 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
     struct Label {
         let layer: CALayer
         let surface: Surface
-        /// The middle of the picture where accessibility says it is or will be, global.
-        var target: CGPoint?
     }
 
     /// Keeps time with one display. They all draw their frames at different
@@ -65,10 +55,12 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
     private final class Beat: NSObject {
         let area: CGRect
         let onFrame: (Beat, CADisplayLink) -> Void
+        var trails: [CGWindowID: Trail] = [:]
+        /// Whether the window server has answered since the last frame.
+        var isRead = false
+        /// Frames since it last did.
+        var framesUnread = 0
         var isReading = false
-        /// Only the moment it is pressed counts: the one that opened Mission
-        /// Control may be down still.
-        var wasKeyDown = ThumbnailFollower.isClosingKeyDown
         /// When its windows were last read in full.
         var describedAt: CFTimeInterval = 0
 
@@ -90,13 +82,6 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
     /// window like it. A picked one grows out of its thumbnail in front of the bar.
     private var fronts: [CGWindowID: CGRect] = [:]
     private var labels: [CGWindowID: Label] = [:]
-    private var stillness: [CGWindowID: Stillness] = [:]
-    /// Names that show, and since when.
-    private var shown: [CGWindowID: CFTimeInterval] = [:]
-    /// No names until then: thumbnails are about to move.
-    private var hushedUntil: CFTimeInterval = 0
-    /// Names yet to show, fully or at all.
-    private var isWaiting = false
     private var lifted: (id: CGWindowID, frame: CGRect, movedAt: CFTimeInterval)?
     private var isClosing = false
     private var isScanning = false
@@ -131,7 +116,7 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
                 surface.zoom = Zoom()
                 surface.coveredUntil = covered.contains(surface.area) ? now + 0.5 : 0
             }
-            if isNew { self.run += 1; stillness = [:]; shown = [:]; hushedUntil = 0 }
+            if isNew { self.run += 1 }
             draw()
             return (self.run, isNew)
         }
@@ -174,8 +159,6 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
             thumbnails = [:]
             fronts = [:]
             labels = [:]
-            stillness = [:]
-            shown = [:]
             beats = []
             lifted = nil
         }
@@ -201,9 +184,8 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
     /// Which label goes with which thumbnail.
     func setLabels(_ new: [CGWindowID: Label]) {
         lock.withLock {
-            let isSame = new.count == labels.count && new.allSatisfy { labels[$0.key]?.layer === $0.value.layer }
-            labels = new // the targets may differ
-            guard !isSame else { return }
+            guard new.count != labels.count || new.contains(where: { labels[$0.key]?.layer !== $0.value.layer }) else { return }
+            labels = new
             draw()
         }
     }
@@ -228,23 +210,21 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
             scan()
             return
         }
-        let isDown = Self.isClosingKeyDown
-        if isDown, !beat.wasKeyDown { expectMove(on: beat.area) }
-        beat.wasKeyDown = isDown
-        wait(until: 0.25)
         if isResting() {
+            wait(until: 0.25)
             guard hasMoved(beat) else { return }
-            lock.withLock {
-                movedAt = CACurrentMediaTime()
-                // The answer about all of them may take 25 ms just then.
-                hide(on: beat.area)
-            }
+            lock.withLock { movedAt = CACurrentMediaTime() }
         }
-        if lock.withLock({ () -> Bool in
-            guard !beat.isReading else { return false }
-            beat.isReading = true
-            return true
-        }) {
+        // The second look is for when WindowManager was late. (At 120 Hz the next
+        // frame does that.)
+        for part in length < 0.012 ? [0.25] : [0.25, 0.6] {
+            wait(until: part)
+            if part == 0.25 { foresee(beat) }
+            guard lock.withLock({ () -> Bool in
+                guard !beat.isReading else { return false }
+                beat.isReading = true
+                return true
+            }) else { continue }
             reads.async { [self] in
                 follow(for: beat)
                 lock.withLock { beat.isReading = false }
@@ -253,46 +233,13 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
         scan()
     }
 
-    /// Esc, or ⌃↑ or its own key again. Mission Control sets off so fast that the
-    /// names would stay behind for a frame.
-    fileprivate static var isClosingKeyDown: Bool {
-        func isDown(_ key: Int) -> Bool { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(key)) }
-        return isDown(kVK_Escape) || isDown(160)
-            || (isDown(kVK_UpArrow) && CGEventSource.flagsState(.combinedSessionState).contains(.maskControl))
-    }
-
-    /// The thumbnails are about to move, as far as we can tell: the names go first.
-    func expectMove(on area: CGRect) {
-        lock.withLock {
-            let now = CACurrentMediaTime()
-            hushedUntil = now + 0.3
-            awakeUntil = max(awakeUntil, now + 0.5)
-            hide(on: area)
-        }
-    }
-
-    /// (With the lock held.)
-    private func hide(on area: CGRect) {
-        let gone = labels.filter { shown[$0.key] != nil && $0.value.surface.area == area }
-        guard !gone.isEmpty else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (id, label) in gone {
-            shown[id] = nil
-            label.layer.isHidden = true
-        }
-        CATransaction.commit()
-        CATransaction.flush()
-        isWaiting = true
-    }
-
     // MARK: At rest
 
     /// Mostly nothing moves while Mission Control is open.
     private func isResting() -> Bool {
         lock.withLock {
             let now = CACurrentMediaTime()
-            return now > awakeUntil && now - movedAt > 0.1 && lifted == nil && !isClosing && !isWaiting
+            return now > awakeUntil && now - movedAt > 0.1 && lifted == nil && !isClosing
                 && surfaces.allSatisfy { $0.coveredUntil == 0 }
         }
     }
@@ -322,38 +269,91 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
         lock.withLock { awakeUntil = max(awakeUntil, CACurrentMediaTime() + duration) }
     }
 
-    /// Whether a thumbnail stands still, from where it was seen.
-    ///
-    /// They move on springs that take 0.4 s to come within a point, and are seen
-    /// in whole points.
-    struct Stillness {
-        private var seen: [(time: CFTimeInterval, point: CGPoint)] = []
-        /// How near its place it is there, and how long it has to be. How far it
-        /// may go in that time once its name shows: setting off, it goes further.
-        private static let reach: CGFloat = 1.5, time: CFTimeInterval = 0.03, slack: CGFloat = 2.5
-        /// For one that isn't where it belongs: probably about to set off, but
-        /// what accessibility says may also be wrong for a second.
-        private static let longTime: CFTimeInterval = 0.16
+    /// Where a thumbnail was in the last frames, and where it's going.
+    struct Trail: Equatable {
+        private var last: CGPoint
+        /// How far it went in the last frame, and in the one before.
+        private var step = CGVector.zero
+        private var stepBefore = CGVector.zero
+        /// For how many frames it has been moving.
+        private var age = 0
 
-        mutating func see(_ point: CGPoint, at time: CFTimeInterval) {
-            seen.append((time, point))
-            // One from before then stays: it was there at the start.
-            while seen.count > 1, seen[1].time <= time - Self.longTime { seen.removeFirst() }
+        init(_ point: CGPoint) { last = point }
+
+        /// `frames`: since it was last seen.
+        mutating func move(to point: CGPoint, after frames: Int = 1) {
+            let n = CGFloat(max(frames, 1))
+            stepBefore = step
+            step = CGVector(dx: (point.x - last.x) / n, dy: (point.y - last.y) / n)
+            last = point
+            guard hypot(step.dx, step.dy) > 0.9 else { age = 0; return }
+            age += 1
+            if frames > 1 { // only the average is known
+                stepBefore = step
+                age = max(age, 3)
+            }
         }
 
-        /// As of when it was last seen: the answer may have been long in coming.
-        /// `isShown`: its name is there already.
-        func isStill(target: CGPoint?, isShown: Bool = false) -> Bool {
-            guard let (now, last) = seen.last else { return false }
-            func hasStood(_ time: CFTimeInterval, within distance: CGFloat) -> Bool {
-                guard let first = seen.lastIndex(where: { $0.time <= now - time + 0.001 }) else { return false }
-                return seen[first...].allSatisfy { hypot($0.point.x - last.x, $0.point.y - last.y) <= distance }
+        /// Where it probably is `frames` after it was last seen. nil if it's
+        /// (nearly) at rest.
+        ///
+        /// All thumbnails move on springs: at first each step is about twice the
+        /// one before (measured on macOS 27.3.1), later it changes as it just did.
+        func foreseen(after frames: Int = 1) -> CGPoint? {
+            guard age > 0, hypot(step.dx, step.dy) > 1.5 else { return nil }
+            var point = last, step = step, before = stepBefore
+            for i in 0..<frames {
+                let pace: CGFloat
+                switch age + i {
+                case 1: pace = 2.1
+                case 2: pace = 1.25
+                default:
+                    guard step.dx * before.dx + step.dy * before.dy > 0 else { return nil }
+                    let ratio = hypot(step.dx, step.dy) / hypot(before.dx, before.dy)
+                    // A leap: Mission Control skipped a frame. Half way back.
+                    pace = ratio > 1.4 ? (1 + 1 / ratio) / 2 : min(ratio, 1)
+                }
+                before = step
+                step = CGVector(dx: step.dx * pace, dy: step.dy * pace)
+                point = CGPoint(x: point.x + step.dx, y: point.y + step.dy)
             }
-            if isShown { return hasStood(Self.time, within: Self.slack) }
-            let isThere = target.map { hypot($0.x - last.x, $0.y - last.y) <= Self.reach } ?? false
-            return isThere ? hasStood(Self.time, within: Self.reach) : hasStood(Self.longTime, within: 0.5)
+            return point
         }
     }
+
+    /// The window server at times takes 25 ms to answer, just as Mission Control
+    /// sets off. So first draws what is to be expected; the answer, mostly there
+    /// a millisecond later, replaces that before anyone sees it.
+    private func foresee(_ beat: Beat) {
+        lock.withLock {
+            beat.framesUnread += 1
+            let own = labels.filter { $0.value.surface.area == beat.area }
+            if beat.isRead {
+                for id in own.keys {
+                    guard let picture = thumbnails[id]?.picture else { continue }
+                    let seen = CGPoint(x: picture.midX, y: picture.midY)
+                    if beat.trails[id] == nil { beat.trails[id] = Trail(seen) } else { beat.trails[id]?.move(to: seen, after: beat.framesUnread) }
+                }
+                beat.trails = beat.trails.filter { thumbnails[$0.key] != nil }
+                beat.isRead = false
+                beat.framesUnread = 0
+            }
+            guard beat.framesUnread < 2 else { return }
+            let expected = own.compactMap { id, label -> (CALayer, CGPoint)? in
+                guard thumbnails[id]?.isLifted == false, let middle = beat.trails[id]?.foreseen(after: beat.framesUnread + 1) else { return nil }
+                return (label.layer, CGPoint(x: middle.x - beat.area.minX, y: middle.y - beat.area.minY))
+            }
+            guard !expected.isEmpty else { return }
+            isForeseen = true
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (layer, position) in expected { layer.position = position }
+            CATransaction.commit()
+            CATransaction.flush()
+        }
+    }
+    /// What is drawn is a guess, to be replaced even if nothing has moved.
+    private var isForeseen = false
 
     /// Reads where the known windows are, and moves the labels there.
     /// `beat`: only on its display. The others' are read in step with theirs.
@@ -369,20 +369,15 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
         let found = positions(of: ids, for: beat) ?? Self.sort(Self.describe(ids))
         let changed = lock.withLock {
             guard !surfaces.isEmpty else { return false }
-            let now = CACurrentMediaTime()
+            if let beat { beat.isRead = true } else { beats.forEach { $0.isRead = true } }
             let before = thumbnails, beforeFronts = fronts
             // Others may have been found meanwhile: only touch those asked about.
             for id in ids {
                 thumbnails[id] = found.thumbnails[id]
                 fronts[id] = found.fronts[id]
-                if let picture = thumbnails[id]?.picture {
-                    stillness[id, default: Stillness()].see(CGPoint(x: picture.midX, y: picture.midY), at: now)
-                } else {
-                    stillness[id] = nil
-                }
             }
-            if before != thumbnails || beforeFronts != fronts { movedAt = now }
-            guard isWaiting || before != thumbnails || beforeFronts != fronts || lifted != nil || surfaces.contains(where: { $0.coveredUntil > 0 }) else { return false }
+            if before != thumbnails || beforeFronts != fronts { movedAt = CACurrentMediaTime() }
+            guard isForeseen || before != thumbnails || beforeFronts != fronts || lifted != nil || surfaces.contains(where: { $0.coveredUntil > 0 }) else { return false }
             draw()
             return Set(before.keys) != Set(thumbnails.keys)
         }
@@ -496,29 +491,16 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
     // MARK: Drawing (with the lock held)
 
     private func draw() {
-        let now = CACurrentMediaTime()
-        isWaiting = false
+        isForeseen = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (id, label) in labels {
-            guard let thumbnail = thumbnails[id], now >= hushedUntil,
-                  stillness[id]?.isStill(target: label.target, isShown: shown[id] != nil) == true || lifted?.id == id else {
-                if thumbnails[id] != nil { isWaiting = true } // or its Space was closed
-                shown[id] = nil
-                if !label.layer.isHidden { label.layer.isHidden = true }
+            guard let thumbnail = thumbnails[id] else { // its Space was closed
+                label.layer.isHidden = true
                 continue
             }
-            // Fades in step by step: a window with an animation in it is held
-            // back until Mission Control is done moving.
-            if shown[id] == nil { Self.log.info("name \(id, privacy: .public) shows, \(Int((now - self.movedAt) * 1000), privacy: .public) ms after the last move") }
-            let since = shown[id] ?? now
-            shown[id] = since
-            let opacity = Float(min(0.25 + (now - since) / 0.1, 1))
-            if opacity < 1 { isWaiting = true }
-            if label.layer.opacity != opacity { label.layer.opacity = opacity }
-            let middle = Self.middle(of: thumbnail.picture, in: label.surface.area)
-            if label.layer.position != middle { label.layer.position = middle }
-            if label.layer.isHidden { label.layer.isHidden = false }
+            label.layer.position = Self.middle(of: thumbnail.picture, in: label.surface.area)
+            label.layer.isHidden = false
         }
         drawLifted()
         surfaces.forEach(drawCover)

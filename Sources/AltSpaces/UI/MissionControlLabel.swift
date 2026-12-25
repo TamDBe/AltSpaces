@@ -629,7 +629,9 @@ final class MissionControlLabel {
         var labels: [CGWindowID: ThumbnailFollower.Label] = [:]
         for (id, key) in pairs {
             for bar in bars {
-                if let layer = bar.overlay.label(key) { labels[id] = .init(layer: layer, surface: bar.surface) }
+                guard let layer = bar.overlay.label(key) else { continue }
+                let target = bar.items.first { $0.key == key }.map { CGPoint(x: $0.rect.midX + bar.area.minX, y: $0.rect.midY + bar.area.minY) }
+                labels[id] = .init(layer: layer, surface: bar.surface, target: target)
             }
         }
         follower.setLabels(labels)
@@ -1031,8 +1033,12 @@ final class MissionControlLabel {
     private func released(at point: CGPoint) {
         defer { pressOutcome = nil }
         guard !pressWasDrag, let start = lastDown, hypot(point.x - start.x, point.y - start.y) < 6,
-              pressOutcome?.closes == true else { return }
-        vanish("click")
+              let outcome = pressOutcome else { return }
+        if outcome.closes { vanish("click"); return }
+        // On + or a thumbnail's close button: the thumbnails are about to move.
+        guard let follower, let bar = bars.first(where: { $0.area.contains(point) }),
+              let bottom = bar.items.filter(\.isThumbnail).map(\.rect.maxY).max(), point.y < bar.area.minY + bottom + 30 else { return }
+        follower.expectMove(on: bar.area)
     }
 
     // MARK: Dragging

@@ -81,14 +81,13 @@ final class MissionControlLabel {
                 self.prepareBars()
                 let generation = self.generation
                 for bar in self.bars {
-                    bar.window.alphaValue = 0
-                    bar.window.orderFrontRegardless()
-                    SkyLight.moveToOverlaySpace(CGWindowID(bar.window.windowNumber))
+                    if !MissionControlTree.isInWindowManager { bar.window.alphaValue = 0 }
+                    bar.orderFront()
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                     MainActor.assumeIsolated {
                         guard self.generation == generation, !self.isOpen else { return }
-                        self.bars.forEach { $0.window.orderOut(nil) }
+                        self.bars.forEach { $0.leave() }
                     }
                 }
             }
@@ -110,6 +109,7 @@ final class MissionControlLabel {
 
     /// The active Space changed or was renamed: keep the shown name current.
     func refresh() {
+        trackedAt = 0
         if isOpen { track() }
     }
 
@@ -223,6 +223,8 @@ final class MissionControlLabel {
     /// When the Spaces bar was last seen, and last looked for (macOS 27).
     private var barSeen: CFTimeInterval = 0
     private var barSought: CFTimeInterval = 0
+    /// When all its elements were last searched for the bar.
+    private var barSearched: CFTimeInterval = 0
 
     /// Closed once there has been no Spaces bar for a moment: it may only be
     /// rebuilt as a Space is added or removed.
@@ -230,7 +232,14 @@ final class MissionControlLabel {
         let now = CACurrentMediaTime()
         guard MissionControlTree.isInWindowManager, now - barSought > 0.05 else { return false }
         barSought = now
-        if hasSpacesBar() { barSeen = now }
+        // Mostly a single question will do: WindowManager has no elements at
+        // all once Mission Control is closed.
+        if now - barSearched > 0.5 || now - barSeen > 0.06 {
+            barSearched = now
+            if hasSpacesBar() { barSeen = now }
+        } else if let watchedRoot, let count = MissionControlTree.childCount(of: watchedRoot), count > 0 {
+            barSeen = now
+        }
         return now - barSeen > 0.12
     }
 
@@ -407,6 +416,48 @@ final class MissionControlLabel {
             window.ignoresMouseEvents = true
             window.contentView = overlay
             window.setFrame(screen.frame, display: false)
+            guard MissionControlTree.isInWindowManager else { return }
+            let content = NSView(frame: overlay.frame)
+            overlay.autoresizingMask = .minYMargin // stays at the top
+            window.contentView = content
+            content.addSubview(overlay)
+            reach(MissionControlTree.barReach)
+        }
+
+        /// macOS 27: how far down the overlay's window goes. No further than
+        /// needed: what is drawn in one as big as the display is often held back
+        /// for half a second as thumbnails move. That was so in 4 of 10 openings
+        /// after a pause, and in 2 of 25 with all of this: a low window that
+        /// joins all Spaces, stays on the screen and has no animations in it.
+        /// Why macOS does it isn't known.
+        ///
+        /// Not changed in use, unless the bar is taller: macOS stretches the names
+        /// along for a quarter of a second. So the name of a thumbnail dragged
+        /// further down than this isn't seen there.
+        func reach(_ height: CGFloat) {
+            let height = min(height, area.height)
+            guard window.frame.height != height else { return }
+            let top = window.frame.maxY
+            window.setFrame(NSRect(x: window.frame.minX, y: top - height, width: window.frame.width, height: height), display: false)
+        }
+
+        /// Takes the window, emptied, off the screen. On 27 it stays: after a while
+        /// off it, what is drawn next is held back (see reach).
+        func leave() {
+            guard !MissionControlTree.isInWindowManager else { return }
+            window.alphaValue = 0
+            window.orderOut(nil)
+        }
+
+        /// Puts the window above Mission Control.
+        func orderFront() {
+            window.orderFrontRegardless()
+            // On 27 it joins all Spaces instead (see collectionBehavior): on a
+            // layer of its own it is held back too (see reach).
+            guard !MissionControlTree.isInWindowManager else { return }
+            if !SkyLight.moveToOverlaySpace(CGWindowID(window.windowNumber)) {
+                MissionControlLabel.log.notice("overlay on spaces \(SkyLight.spaces(forWindows: [CGWindowID(self.window.windowNumber)]), privacy: .public)")
+            }
         }
 
         /// Whether a Spaces bar is this display's: by the display it belongs to
@@ -470,16 +521,14 @@ final class MissionControlLabel {
             bar.overlay.opensAtOnce = bar.fullscreenHome != nil
             bar.overlay.openingSince = since
             bar.window.alphaValue = 1
-            bar.window.orderFrontRegardless()
-            // Falls back to joining all Spaces (see collectionBehavior).
-            if !SkyLight.moveToOverlaySpace(CGWindowID(bar.window.windowNumber)) {
-                Self.log.notice("overlay on spaces \(SkyLight.spaces(forWindows: [CGWindowID(bar.window.windowNumber)]), privacy: .public)")
-            }
+            bar.orderFront()
         }
         follower?.start(bars.map(\.surface), covered: bars.filter { $0.fullscreenHome != nil }.map(\.area))
         closingSince = nil
         namesStay = false
         readSpaces()
+        thumbnailsChangedAt = CACurrentMediaTime()
+        trackedAt = 0
         generation += 1
         barSeen = CACurrentMediaTime()
         escWasDown = CGEventSource.keyState(.combinedSessionState, key: 53)
@@ -532,8 +581,7 @@ final class MissionControlLabel {
             guard let self, self.generation == generation else { return } // opened again
             for bar in self.bars {
                 bar.overlay.clear()
-                bar.window.alphaValue = 0
-                bar.window.orderOut(nil)
+                bar.leave()
             }
             Self.log.notice("hidden")
         }
@@ -552,6 +600,8 @@ final class MissionControlLabel {
     private var lost: [Int: CFTimeInterval] = [:]
 
     private func thumbnailsChanged() {
+        thumbnailsChangedAt = CACurrentMediaTime()
+        trackedAt = 0
         if isOpen { track() }
     }
 
@@ -599,9 +649,9 @@ final class MissionControlLabel {
         for bar in bars {
             forget(bar)
             bar.overlay.clear()
-            bar.window.alphaValue = 0
-            bar.window.orderOut(nil)
+            bar.leave()
         }
+        CATransaction.flush()
         Self.log.notice("hidden")
     }
 
@@ -622,7 +672,7 @@ final class MissionControlLabel {
             return
         }
         watchForDrag()
-        if follower == nil { watchForClose() } // else the labels follow anyway
+        if follower == nil { watchForClose() } else { watchForEsc() }
         if let since = closingSince {
             // Still open well after: it wasn't closing after all, show them again.
             guard CACurrentMediaTime() - since > 0.6 else { return }
@@ -630,6 +680,7 @@ final class MissionControlLabel {
             namesStay = false
             bars.forEach { $0.list = nil; $0.overlay.uncut() }
         }
+        guard follower == nil || isTrackingDue() else { return }
         // Asked while it handles a click, the Dock would keep us waiting.
         if barWatch?.isDue == true { return }
         if bars.contains(where: { $0.list == nil }) { findLists() }
@@ -641,6 +692,20 @@ final class MissionControlLabel {
         }
         pairThumbnails()
         finishDrop()
+    }
+
+    /// When thumbnails last came or went, and the bars were last read (macOS 27).
+    private var thumbnailsChangedAt: CFTimeInterval = 0
+    private var trackedAt: CFTimeInterval = 0
+
+    /// On macOS 27 the labels follow the thumbnails by themselves, and those are
+    /// new windows whenever the bar changes. So the bars, which take a few dozen
+    /// requests to read, need a close look only just after that.
+    private func isTrackingDue() -> Bool {
+        let now = CACurrentMediaTime()
+        guard now - trackedAt > (now - thumbnailsChangedAt < 0.5 ? 0.03 : 0.2) else { return false }
+        trackedAt = now
+        return true
     }
 
     private var spaces: [(space: SpaceInfo, name: String, style: SpaceStyle?)] = []
@@ -713,6 +778,8 @@ final class MissionControlLabel {
                 frame.origin.y += whole.height
             }
             bar.globalFrames[index] = frame
+            // The name and the highlight go by the picture, the pointer by all of it.
+            if MissionControlTree.isInWindowManager, frame.height > BarItem.collapsedHeight { frame = MissionControlTree.picture(in: frame) }
             let rect = frame.offsetBy(dx: -bar.area.minX, dy: -bar.area.minY)
             if rect.height <= BarItem.collapsedHeight { bar.collapsedRects[entry.key] = rect }
             let space = entry.space
@@ -734,6 +801,9 @@ final class MissionControlLabel {
             }
             if moved, again, elements.count == bar.items.count { return } // next time
             bar.items = out
+            if MissionControlTree.isInWindowManager, let end = out.map(\.rect.maxY).max() {
+                bar.reach(max(end + 60, bar.window.frame.height))
+            }
             let add = addButtonFrame(bar)
             let clicked = (lastDown ?? CGEvent(source: nil)?.location).flatMap { point in add?.insetBy(dx: -20, dy: -20).contains(point) } ?? false
             bar.overlay.newSpaceX = clicked ? add.map { $0.midX - bar.area.minX } : nil
@@ -929,6 +999,37 @@ final class MissionControlLabel {
         }
     }
 
+    /// macOS 27: Mission Control is about to close. It sets off so fast that the
+    /// names, left in place, would hang beside their thumbnails for a few frames.
+    /// So they go just before.
+    private func vanish(_ reason: String) {
+        guard let follower, isOpen, !isDragging else { return }
+        follower.isHidden = true
+        let generation = self.generation
+        Self.log.notice("closing (\(reason, privacy: .public)): names go")
+        // Still open well after: it wasn't closing after all.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isOpen, self.generation == generation else { return }
+                follower.isHidden = false
+            }
+        }
+    }
+
+    private func watchForEsc() {
+        let esc = CGEventSource.keyState(.combinedSessionState, key: 53)
+        if esc && !escWasDown { vanish("esc") }
+        escWasDown = esc
+    }
+
+    /// Before Mission Control gets to see it. (See watchForClose.)
+    private func released(at point: CGPoint) {
+        defer { pressOutcome = nil }
+        guard !pressWasDrag, let start = lastDown, hypot(point.x - start.x, point.y - start.y) < 6,
+              pressOutcome?.closes == true else { return }
+        vanish("click")
+    }
+
     // MARK: Dragging
 
     /// A thumbnail being dragged to another place in the bar.
@@ -1007,8 +1108,10 @@ final class MissionControlLabel {
     private func watchPresses() {
         guard pressTap == nil else { return }
         // Only listens: a busy moment here must not hold up clicks.
+        var events = CGEventMask(1 << CGEventType.leftMouseDown.rawValue) | CGEventMask(1 << CGEventType.leftMouseDragged.rawValue)
+        if follower != nil { events |= CGEventMask(1 << CGEventType.leftMouseUp.rawValue) }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
-                                          eventsOfInterest: CGEventMask(1 << CGEventType.leftMouseDown.rawValue) | CGEventMask(1 << CGEventType.leftMouseDragged.rawValue),
+                                          eventsOfInterest: events,
                                           callback: { _, type, event, refcon in
             if let refcon {
                 let me = Unmanaged<MissionControlLabel>.fromOpaque(refcon).takeUnretainedValue()
@@ -1049,6 +1152,7 @@ final class MissionControlLabel {
             }
             return
         }
+        if type == .leftMouseUp { released(at: point) }
         guard type == .leftMouseDown else { return }
         lastDown = point
         if isDragging { // the drag was noticed before this arrived
@@ -1192,7 +1296,8 @@ final class MissionControlLabel {
         guard let root = MissionControlTree.root else { return false }
         func search(_ element: AXUIElement, _ depth: Int) -> Bool {
             if Self.string(element, kAXIdentifierAttribute) == "mc.spaces.list" { return true }
-            return depth < 6 && (Self.children(element) ?? []).contains { search($0, depth + 1) }
+            // The bar comes after all the windows.
+            return depth < 6 && (Self.children(element) ?? []).reversed().contains { search($0, depth + 1) }
         }
         return search(root, 0)
     }
@@ -1327,6 +1432,7 @@ final class MissionControlLabel {
         if staysOpen, item?.isCurrent == true { return } // ⌥-clicked where you already are: nothing to do
         if !staysOpen { leave("switching", to: highlight) }
         if bar.elements.indices.contains(index) {
+            if !staysOpen { vanish("switch") }
             let result = AXUIElementPerformAction(bar.elements[index], kAXPressAction as CFString)
             Self.log.notice("switch: AXPress item \(index, privacy: .public) -> \(result.rawValue, privacy: .public)")
         }
@@ -1726,7 +1832,9 @@ private final class SpacesBarOverlay: NSView {
                 layers[item.key] = new
                 // Slowly at first: where the thumbnails set off can't be told
                 // for a frame or two, and they are hardly to be seen then either.
-                if item.isThumbnail, !opensAtOnce { animate(new, "opacity", from: 0, to: 1, duration: 0.18, timing: .easeIn) }
+                // Not on macOS 27: a window with something animated in it is held
+                // back until Mission Control is done moving.
+                if item.isThumbnail, !opensAtOnce, !isFollowed { animate(new, "opacity", from: 0, to: 1, duration: 0.18, timing: .easeIn) }
             }
         }
     }

@@ -85,6 +85,24 @@ enum SkyLight {
     }
     private static let windowsPending = OSAllocatedUnfairLock(initialState: false)
 
+    // MARK: - The pointer
+
+    private typealias SetConnectionPropertyFn = @convention(c) (ConnectionID, ConnectionID, CFString, CFTypeRef) -> Int32
+    private static let setConnectionPropertyFn = symbol("SLSSetConnectionProperty", as: SetConnectionPropertyFn.self)
+
+    /// Hides the pointer, as only the app in front may otherwise. False if that
+    /// isn't possible. Every success needs a `showPointer`.
+    static func hidePointer() -> Bool {
+        guard let setConnectionPropertyFn,
+              setConnectionPropertyFn(connection, connection, "SetsCursorInBackground" as CFString, kCFBooleanTrue) == 0 else { return false }
+        return CGDisplayHideCursor(CGMainDisplayID()) == .success
+    }
+
+    static func showPointer() {
+        CGDisplayShowCursor(CGMainDisplayID())
+        _ = setConnectionPropertyFn?(connection, connection, "SetsCursorInBackground" as CFString, kCFBooleanFalse)
+    }
+
     // MARK: - Reads
 
     /// Raw `SLSCopyManagedDisplaySpaces` output: one dictionary per display with

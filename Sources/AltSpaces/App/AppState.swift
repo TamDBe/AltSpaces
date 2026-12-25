@@ -135,6 +135,17 @@ final class AppState: ObservableObject {
                 self?.updateDesktopLabels() // adds or drops fullscreen apps' labels
             }
             .store(in: &cancellables)
+        if MissionControlTree.isInWindowManager { // label windows are as small as the names allow
+            settings.$desktopPosition.map { _ in }
+                .merge(with: settings.$desktopSize.map { _ in }, settings.$flashSize.map { _ in })
+                .dropFirst(3)
+                .receive(on: RunLoop.main) // after the new value is stored
+                .sink { [weak self] in
+                    self?.desktopLabels.layOut()
+                    self?.switchHUD.layOut()
+                }
+                .store(in: &cancellables)
+        }
         settings.$desktopLabelOverFullscreen
             .dropFirst()
             .receive(on: RunLoop.main) // after the new value is stored

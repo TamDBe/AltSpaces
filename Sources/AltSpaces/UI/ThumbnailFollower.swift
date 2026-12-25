@@ -19,6 +19,8 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
         var frame: CGRect
         /// Being dragged: in front of the other thumbnails.
         var isLifted: Bool
+        /// Where it shows its Space: the name's place.
+        var picture: CGRect { MissionControlTree.picture(in: frame) }
     }
 
     /// The labels of one display. Its layers have their origin at the top left.
@@ -33,6 +35,7 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
         /// Control was opened from it, and it has yet to shrink into its thumbnail.
         fileprivate var coveredUntil: CFTimeInterval = 0
         fileprivate var hasZoomed = false
+        fileprivate var zoom = Zoom()
 
         init(area: CGRect, root: CALayer, names: CALayer) {
             self.area = area
@@ -47,18 +50,43 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
         let surface: Surface
     }
 
+    /// Keeps time with one display. They all draw their frames at different
+    /// moments, and WindowManager moves each one's thumbnails in step with it.
+    private final class Beat: NSObject {
+        let area: CGRect
+        let onFrame: (Beat, CADisplayLink) -> Void
+        var trails: [CGWindowID: Trail] = [:]
+        /// Whether the window server has answered since the last frame.
+        var isRead = false
+        /// Frames since it last did.
+        var framesUnread = 0
+        var isReading = false
+
+        init(area: CGRect, onFrame: @escaping (Beat, CADisplayLink) -> Void) {
+            self.area = area
+            self.onFrame = onFrame
+        }
+        @objc func frame(_ link: CADisplayLink) { onFrame(self, link) }
+    }
+    private var beats: [Beat] = []
+
     /// Called on the main thread when thumbnails came or went.
     var onChange: @MainActor () -> Void = {}
 
     private let lock = NSLock()
     private var surfaces: [Surface] = []
     private var thumbnails: [CGWindowID: Thumbnail] = [:]
-    /// Fullscreen Spaces, which zoom in front of the Spaces bar.
+    /// The Spaces shown below the bar, by their wallpaper or, if fullscreen, a
+    /// window like it. A picked one grows out of its thumbnail in front of the bar.
     private var fronts: [CGWindowID: CGRect] = [:]
     private var labels: [CGWindowID: Label] = [:]
     private var lifted: (id: CGWindowID, frame: CGRect, movedAt: CFTimeInterval)?
     private var isClosing = false
     private var isScanning = false
+    /// When new windows were last looked for.
+    private var scannedAt: CFTimeInterval = 0
+    /// When something last moved.
+    private var movedAt: CFTimeInterval = 0
     private var owner: pid_t = 0
     /// Counts runs, so a thread knows when to end.
     private var run = 0
@@ -72,34 +100,45 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
     /// Mission Control opened. `covered`: the areas of displays that show a
     /// fullscreen Space until it has shrunk.
     @MainActor func start(_ surfaces: [Surface], covered: [CGRect]) {
-        guard let owner = MissionControlTree.owner?.processIdentifier,
-              let screen = NSScreen.screens.max(by: { $0.maximumFramesPerSecond < $1.maximumFramesPerSecond }) else { return }
+        guard let owner = MissionControlTree.owner?.processIdentifier else { return }
         let now = CACurrentMediaTime()
         let (run, isNew) = lock.withLock {
             let isNew = self.surfaces.isEmpty
             self.owner = owner
             self.surfaces = surfaces
             isClosing = false
+            movedAt = now
             for surface in surfaces {
                 surface.hasZoomed = false
+                surface.zoom = Zoom()
                 surface.coveredUntil = covered.contains(surface.area) ? now + 0.5 : 0
             }
             if isNew { self.run += 1 }
             draw()
             return (self.run, isNew)
         }
+        isHidden = false
         scan()
         guard isNew else { return }
-        let link = screen.displayLink(target: self, selector: #selector(frame))
-        let thread = Thread { [weak self] in
-            link.add(to: .current, forMode: .common)
-            while self?.lock.withLock({ self?.run == run && self?.surfaces.isEmpty == false }) == true {
-                RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1))
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        for surface in surfaces {
+            guard let screen = NSScreen.screens.first(where: {
+                $0.frame.minX == surface.area.minX && top - $0.frame.maxY == surface.area.minY
+            }) else { continue }
+            let beat = Beat(area: surface.area) { [weak self] in self?.frame($0, $1) }
+            lock.withLock { beats.append(beat) }
+            let link = screen.displayLink(target: beat, selector: #selector(Beat.frame))
+            // One each: a beat waits for the right moment within its frame.
+            let thread = Thread { [weak self] in
+                link.add(to: .current, forMode: .common)
+                while self?.lock.withLock({ self?.run == run && self?.surfaces.isEmpty == false }) == true {
+                    RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1))
+                }
+                link.invalidate()
             }
-            link.invalidate()
+            thread.qualityOfService = .userInteractive
+            thread.start()
         }
-        thread.qualityOfService = .userInteractive
-        thread.start()
     }
 
     /// Mission Control is closing: the labels follow until the thumbnails are gone.
@@ -117,8 +156,21 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
             thumbnails = [:]
             fronts = [:]
             labels = [:]
-            trails = [:]
+            beats = []
             lifted = nil
+        }
+    }
+
+    /// Hides all names at once, whatever the thumbnails do.
+    var isHidden = false {
+        didSet {
+            lock.withLock {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                surfaces.forEach { $0.root.isHidden = isHidden }
+                CATransaction.commit()
+                CATransaction.flush()
+            }
         }
     }
 
@@ -135,21 +187,28 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
 
     // MARK: Every frame
 
-    @objc private func frame(_ link: CADisplayLink) {
+    private func frame(_ beat: Beat, _ link: CADisplayLink) {
         let length = min(max(link.targetTimestamp - link.timestamp, 0.004), 0.02)
-        // The second look is for when WindowManager was late.
-        for part in [0.25, 0.6] {
+        // Mostly nothing moves. Then one look per frame is enough to see
+        // something set off.
+        let now = CACurrentMediaTime()
+        let isResting = lock.withLock {
+            now - movedAt > 0.3 && lifted == nil && !isClosing && surfaces.allSatisfy { $0.coveredUntil == 0 }
+        }
+        // The second look is for when WindowManager was late. (At 120 Hz the next
+        // frame does that.)
+        for part in isResting || length < 0.012 ? [0.25] : [0.25, 0.6] {
             let left = link.timestamp + part * length - CACurrentMediaTime()
             if left > 0 { usleep(UInt32(left * 1_000_000)) }
-            if part == 0.25 { foresee() }
+            if part == 0.25 { foresee(beat) }
             guard lock.withLock({ () -> Bool in
-                guard !isReading else { return false }
-                isReading = true
+                guard !beat.isReading else { return false }
+                beat.isReading = true
                 return true
             }) else { continue }
             reads.async { [self] in
                 follow()
-                lock.withLock { isReading = false }
+                lock.withLock { beat.isReading = false }
             }
         }
         scan()
@@ -206,32 +265,28 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
             return point
         }
     }
-    private var trails: [CGWindowID: Trail] = [:]
-    /// Whether the window server has answered since the last frame.
-    private var isRead = false
-    /// Frames since it last did.
-    private var framesUnread = 0
-    private var isReading = false
 
     /// The window server at times takes 25 ms to answer, just as Mission Control
     /// sets off. So first draws what is to be expected; the answer, mostly there
     /// a millisecond later, replaces that before anyone sees it.
-    private func foresee() {
+    private func foresee(_ beat: Beat) {
         lock.withLock {
-            framesUnread += 1
-            if isRead {
-                for (id, thumbnail) in thumbnails {
-                    let seen = CGPoint(x: thumbnail.frame.midX, y: thumbnail.frame.midY)
-                    if trails[id] == nil { trails[id] = Trail(seen) } else { trails[id]?.move(to: seen, after: framesUnread) }
+            beat.framesUnread += 1
+            let own = labels.filter { $0.value.surface.area == beat.area }
+            if beat.isRead {
+                for id in own.keys {
+                    guard let picture = thumbnails[id]?.picture else { continue }
+                    let seen = CGPoint(x: picture.midX, y: picture.midY)
+                    if beat.trails[id] == nil { beat.trails[id] = Trail(seen) } else { beat.trails[id]?.move(to: seen, after: beat.framesUnread) }
                 }
-                trails = trails.filter { thumbnails[$0.key] != nil }
-                isRead = false
-                framesUnread = 0
+                beat.trails = beat.trails.filter { thumbnails[$0.key] != nil }
+                beat.isRead = false
+                beat.framesUnread = 0
             }
-            guard framesUnread < 2 else { return }
-            let expected = labels.compactMap { id, label -> (CALayer, CGPoint)? in
-                guard thumbnails[id]?.isLifted == false, let middle = trails[id]?.foreseen(after: framesUnread + 1) else { return nil }
-                return (label.layer, CGPoint(x: middle.x - label.surface.area.minX, y: middle.y - label.surface.area.minY))
+            guard beat.framesUnread < 2 else { return }
+            let expected = own.compactMap { id, label -> (CALayer, CGPoint)? in
+                guard thumbnails[id]?.isLifted == false, let middle = beat.trails[id]?.foreseen(after: beat.framesUnread + 1) else { return nil }
+                return (label.layer, CGPoint(x: middle.x - beat.area.minX, y: middle.y - beat.area.minY))
             }
             guard !expected.isEmpty else { return }
             isForeseen = true
@@ -249,19 +304,17 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
     private func follow() {
         let ids = lock.withLock { Array(thumbnails.keys) + Array(fronts.keys) }
         guard !ids.isEmpty else { return }
-        var pointers = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
-        guard let array = CFArrayCreate(nil, &pointers, pointers.count, nil),
-              let infos = CGWindowListCreateDescriptionFromArray(array) as? [[String: Any]] else { return }
-        let found = Self.sort(infos)
+        let found = Self.sort(Self.describe(ids))
         let changed = lock.withLock {
             guard !surfaces.isEmpty else { return false }
-            isRead = true
+            beats.forEach { $0.isRead = true }
             let before = thumbnails, beforeFronts = fronts
             // Others may have been found meanwhile: only touch those asked about.
             for id in ids {
                 thumbnails[id] = found.thumbnails[id]
                 fronts[id] = found.fronts[id]
             }
+            if before != thumbnails || beforeFronts != fronts { movedAt = CACurrentMediaTime() }
             guard isForeseen || before != thumbnails || beforeFronts != fronts || lifted != nil || surfaces.contains(where: { $0.coveredUntil > 0 }) else { return false }
             draw()
             return Set(before.keys) != Set(thumbnails.keys)
@@ -269,29 +322,64 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
         if changed { tell() }
     }
 
-    /// Looks for new windows. Takes a few milliseconds, so not while following.
+    /// Looks for new windows. (macOS only announces some of them.)
     private func scan() {
         guard lock.withLock({ () -> Bool in
-            guard !isScanning, !surfaces.isEmpty else { return false }
+            // Once per frame of the slower display will do.
+            guard !isScanning, !surfaces.isEmpty, CACurrentMediaTime() - scannedAt > 0.012 else { return false }
             isScanning = true
+            scannedAt = CACurrentMediaTime()
             return true
         }) else { return }
         scans.async { [self] in
-            let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-            let owner = lock.withLock { self.owner }
-            let found = Self.sort(all.filter { ($0[kCGWindowOwnerPID as String] as? pid_t) == owner })
+            // The ids alone take a fraction of the time. Only new ones are looked
+            // into, and all of them now and then, should one have changed its level.
+            let (owner, known) = lock.withLock { () -> (pid_t, Set<CGWindowID>) in
+                if scannedAt - forgotAt > 0.25 { passedOver = []; forgotAt = scannedAt }
+                return (self.owner, passedOver.union(thumbnails.keys).union(fronts.keys))
+            }
+            let new = Self.windowsOnScreen().filter { !known.contains($0) }
+            let infos = Self.describe(new)
+            let found = Self.sort(infos.filter { ($0[kCGWindowOwnerPID as String] as? pid_t) == owner })
             let changed = lock.withLock {
                 isScanning = false
+                passedOver.formUnion(new.filter { found.thumbnails[$0] == nil && found.fronts[$0] == nil })
                 guard !surfaces.isEmpty else { return false }
                 let new = found.thumbnails.filter { thumbnails[$0.key] == nil }
                 let newFronts = found.fronts.filter { fronts[$0.key] == nil }
                 thumbnails.merge(new) { old, _ in old }
                 fronts.merge(newFronts) { old, _ in old }
+                if !new.isEmpty || !newFronts.isEmpty { movedAt = CACurrentMediaTime() }
                 if !newFronts.isEmpty { draw() }
                 return !new.isEmpty
             }
             if changed { tell() }
         }
+    }
+
+    /// Windows on screen that turned out to be something else, and when they
+    /// were last forgotten.
+    private var passedOver: Set<CGWindowID> = []
+    private var forgotAt: CFTimeInterval = 0
+
+    private typealias WindowListCreateFn = @convention(c) (UInt32, CGWindowID) -> Unmanaged<CFArray>?
+    private static let windowListCreate = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreate")
+        .map { unsafeBitCast($0, to: WindowListCreateFn.self) }
+
+    private static func windowsOnScreen() -> [CGWindowID] {
+        // Swift can't call it by name.
+        guard let list = windowListCreate, let array = list(CGWindowListOption.optionOnScreenOnly.rawValue, kCGNullWindowID)?.takeRetainedValue() else {
+            let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            return infos.compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
+        }
+        return (0..<CFArrayGetCount(array)).map { CGWindowID(UInt(bitPattern: CFArrayGetValueAtIndex(array, $0))) }
+    }
+
+    private static func describe(_ ids: [CGWindowID]) -> [[String: Any]] {
+        guard !ids.isEmpty else { return [] }
+        var pointers = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+        guard let array = CFArrayCreate(nil, &pointers, pointers.count, nil) else { return [] }
+        return CGWindowListCreateDescriptionFromArray(array) as? [[String: Any]] ?? []
     }
 
     private func tell() {
@@ -309,7 +397,7 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
                   let frame = CGRect(dictionaryRepresentation: bounds as! CFDictionary) else { continue }
             switch layer {
             case 15, 16: thumbnails[id] = Thumbnail(id: id, frame: frame, isLifted: layer == 16)
-            case desktop + 1: fronts[id] = frame // a fullscreen Space; desktops are below that
+            case ...(desktop + 1): fronts[id] = frame // a fullscreen Space's; desktops' are below that
             default: break
             }
         }
@@ -327,7 +415,7 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
                 label.layer.isHidden = true
                 continue
             }
-            label.layer.position = Self.middle(of: thumbnail.frame, in: label.surface.area)
+            label.layer.position = Self.middle(of: thumbnail.picture, in: label.surface.area)
             label.layer.isHidden = false
         }
         drawLifted()
@@ -361,14 +449,14 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
                 continue
             }
             let ghost = surface.ghost
-            surface.liftMask.set(lifted.frame.offsetBy(dx: -surface.area.minX, dy: -surface.area.minY))
+            surface.liftMask.set(MissionControlTree.picture(in: lifted.frame).offsetBy(dx: -surface.area.minX, dy: -surface.area.minY))
             if ghost.superlayer == nil {
                 ghost.contents = label.sublayers?.first?.contents
                 ghost.contentsScale = label.sublayers?.first?.contentsScale ?? 2
                 ghost.bounds = label.bounds
                 surface.root.addSublayer(ghost)
             }
-            ghost.position = Self.middle(of: lifted.frame, in: surface.area)
+            ghost.position = Self.middle(of: MissionControlTree.picture(in: lifted.frame), in: surface.area)
             label.isHidden = true
         }
     }
@@ -377,19 +465,40 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
     /// cuts out what it covers.
     private func drawCover(_ surface: Surface) {
         let area = surface.area
-        let front = fronts.values.first { area.contains(CGPoint(x: $0.midX, y: $0.midY)) }
-        let thumbnail = thumbnails.values.first { area.intersects($0.frame) }?.frame.width ?? 0
+        // Only one that's on its way is smaller than the display.
+        let front = fronts.values.filter { area.contains(CGPoint(x: $0.midX, y: $0.midY)) }.min { $0.width < $1.width }
+        let thumbnail = thumbnails.values.first { area.intersects($0.frame) }?.picture.width ?? 0
         var hole: CGRect?
+        surface.zoom.move(to: front?.width ?? 0, of: area.width)
         if let front, front.width < area.width - 1 {
             surface.hasZoomed = true
             surface.coveredUntil = 0
-            if front.width > thumbnail + 6 { hole = front }
-        } else if surface.coveredUntil > CACurrentMediaTime() || (isClosing && surface.hasZoomed && front != nil) {
-            hole = area // about to shrink, or done growing
+            if front.width > thumbnail + 1 { hole = front }
+        } else if surface.zoom.isGrown || surface.coveredUntil > CACurrentMediaTime() || (isClosing && surface.hasZoomed && front != nil) {
+            hole = area // done growing, or about to shrink
         } else {
             surface.coveredUntil = 0
         }
         surface.coverMask.set(hole?.offsetBy(dx: -area.minX, dy: -area.minY))
+    }
+
+    /// Whether a Space has grown to fill its display: it then stays in front of the
+    /// bar for the moment until Mission Control is gone.
+    struct Zoom {
+        private var width: CGFloat = 0
+        private var isGrowing = false
+        private(set) var isGrown = false
+
+        mutating func move(to new: CGFloat, of full: CGFloat) {
+            guard new > 0 else { return }
+            if new < full - 1 {
+                isGrowing = new > width || (new == width && isGrowing)
+                isGrown = false
+            } else if width < full - 1, isGrowing {
+                isGrown = true
+            }
+            width = new
+        }
     }
 
     /// A layer's mask that hides what's inside a rectangle.
@@ -433,7 +542,7 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
 enum ThumbnailPairing {
     struct Item {
         let key: Int
-        /// Where the thumbnail is or will end up.
+        /// Where the thumbnail's picture is or will end up.
         let rect: CGRect
     }
 
@@ -458,7 +567,7 @@ enum ThumbnailPairing {
             for (window, item) in zip(freeWindows, freeItems) { pairs[window.id] = item.key }
         } else {
             for item in freeItems {
-                let there = freeWindows.filter { abs($0.frame.midX - item.rect.midX) <= 2 && abs($0.frame.midY - item.rect.midY) <= 2 }
+                let there = freeWindows.filter { abs($0.picture.midX - item.rect.midX) <= 2 && abs($0.picture.midY - item.rect.midY) <= 2 }
                 if there.count == 1 { pairs[there[0].id] = item.key }
             }
         }

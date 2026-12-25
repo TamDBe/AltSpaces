@@ -42,7 +42,16 @@ final class MissionControlSlide {
         follow()
     }
 
-    @objc private func frame(_ link: CADisplayLink) { follow() }
+    @objc private func frame(_ link: CADisplayLink) {
+        // On macOS 27 every look is a request to a busy window server: while
+        // nothing moves, half of them will do.
+        if MissionControlTree.isInWindowManager, motions.values.allSatisfy({ $0.step == 0 }) {
+            skips.toggle()
+            if skips { return }
+        }
+        follow()
+    }
+    private var skips = false
 
     func stop() {
         link?.invalidate()
@@ -70,7 +79,7 @@ final class MissionControlSlide {
         let labels = self.labels()
         let now = CACurrentMediaTime()
         // Spaces can be added while Mission Control is open.
-        if now - searched > 0.5, labels.contains(where: { wallpapers[$0.space] == nil }) { findWallpapers() }
+        if now - searched > (MissionControlTree.isInWindowManager ? 2 : 0.5), labels.contains(where: { wallpapers[$0.space] == nil }) { findWallpapers() }
         let wanted = Set(labels.compactMap { wallpapers[$0.space] })
         guard !wanted.isEmpty else { return }
         var ids = wanted.map { UnsafeRawPointer(bitPattern: UInt($0)) }

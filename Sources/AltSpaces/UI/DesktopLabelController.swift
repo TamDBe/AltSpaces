@@ -29,7 +29,29 @@ final class DesktopLabelController {
     /// Over app windows, in Mission Control too (its Spaces bar is above that).
     private var level: NSWindow.Level { SettingsStore.shared.desktopLabelOnTop ? .floating : Self.desktopLevel }
     func updateLevel() {
-        for overlay in overlays.values where overlay.window.level != level { overlay.window.level = level }
+        for overlay in overlays.values where overlay.window.level != level {
+            overlay.window.level = level
+            guard MissionControlTree.isInWindowManager else { continue }
+            overlay.window.collectionBehavior.subtract([.stationary, .transient])
+            overlay.window.collectionBehavior.insert(spacesBehavior)
+        }
+        layOut()
+    }
+
+    /// The names' size or place changed.
+    func layOut() {
+        for overlay in overlays.values { if let screen = overlay.window.screen { layOut(overlay.window, on: screen) } }
+    }
+    private func layOut(_ window: NSWindow, on screen: NSScreen) {
+        guard MissionControlTree.isInWindowManager else { return }
+        let settings = SettingsStore.shared
+        // Behind app windows it covers none.
+        let isFloating = settings.desktopLabelOnTop
+        MissionControlTree.layOutFloatingLabel(window, on: screen.frame, size: settings.desktopSize,
+                                               position: settings.desktopPosition.yFraction, isBand: isFloating)
+    }
+    private var spacesBehavior: NSWindow.CollectionBehavior {
+        SettingsStore.shared.desktopLabelOnTop ? MissionControlTree.floatingLabelBehavior : .stationary
     }
 
     private struct Overlay {
@@ -118,7 +140,8 @@ final class DesktopLabelController {
 
     var slidingLabels: [MissionControlSlide.Label] {
         overlays.compactMap { id, overlay in
-            guard let view = overlay.window.contentView?.subviews.first, let screen = overlay.window.screen else { return nil }
+            guard !overlay.window.collectionBehavior.contains(.transient), // not in Mission Control at all
+                  let view = overlay.window.contentView?.subviews.first, let screen = overlay.window.screen else { return nil }
             return .init(space: id, view: view, screen: screen)
         }
     }
@@ -166,7 +189,7 @@ final class DesktopLabelController {
         window.level = level
         // Owned by this Space only, so it moves with the Space during a switch.
         // A fullscreen app's Space only takes auxiliary windows.
-        window.collectionBehavior = [.stationary, .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
+        window.collectionBehavior = [spacesBehavior, .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
@@ -180,6 +203,7 @@ final class DesktopLabelController {
         container.addSubview(host)
         window.contentView = container
         window.setFrame(screen.frame, display: false)
+        layOut(window, on: screen)
         window.alphaValue = visible ? 1 : 0 // hidden until moved to its Space
         window.orderFront(nil)
         guardDrift(window, space: id)

@@ -310,7 +310,8 @@ final class SpaceSwitchHUD {
     }
 
     var slidingLabels: [MissionControlSlide.Label] {
-        labels.compactMap { id, label in
+        guard !MissionControlTree.isInWindowManager else { return [] } // not in Mission Control at all
+        return labels.compactMap { id, label in
             guard let view = label.window.contentView?.subviews.first, let screen = label.window.screen else { return nil }
             return .init(space: id, view: view, screen: screen)
         }
@@ -318,6 +319,16 @@ final class SpaceSwitchHUD {
 
     /// Displays changed: rebuild.
     func reset() { removeAll() }
+
+    /// The names' size or place changed.
+    func layOut() {
+        for label in labels.values { if let screen = label.window.screen { layOut(label.window, on: screen) } }
+    }
+    private func layOut(_ window: NSWindow, on screen: NSScreen) {
+        guard MissionControlTree.isInWindowManager else { return }
+        let settings = SettingsStore.shared
+        MissionControlTree.layOutFloatingLabel(window, on: screen.frame, size: settings.flashSize, position: settings.desktopPosition.yFraction)
+    }
 
     // MARK: Showing and hiding
 
@@ -416,7 +427,7 @@ final class SpaceSwitchHUD {
         // were pulled over, with it they stayed).
         // Fullscreen app Spaces only admit .fullScreenAuxiliary windows (tested:
         // without it the window is put on Desktop 1 instead).
-        window.collectionBehavior = [.stationary, .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
+        window.collectionBehavior = [MissionControlTree.floatingLabelBehavior, .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
@@ -430,6 +441,7 @@ final class SpaceSwitchHUD {
         container.addSubview(host)
         window.contentView = container
         window.setFrame(screen.frame, display: false)
+        layOut(window, on: screen)
         window.alphaValue = alpha
         window.orderFrontRegardless()
         guardDrift(window, space: id)

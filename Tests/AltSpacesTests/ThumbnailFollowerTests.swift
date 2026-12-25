@@ -6,7 +6,33 @@ final class ThumbnailFollowerTests: XCTestCase {
         .init(id: id, frame: CGRect(x: x - 85, y: y - 65, width: 170, height: 130), isLifted: false)
     }
     private func item(_ key: Int, x: CGFloat) -> ThumbnailPairing.Item {
-        .init(key: key, rect: CGRect(x: x - 84.5, y: 31, width: 169, height: 129))
+        .init(key: key, rect: CGRect(x: x - 69.5, y: 46, width: 139, height: 90))
+    }
+
+    /// As measured, in points from the thumbnail's corner.
+    func testThePictureWithinAThumbnail() {
+        XCTAssertEqual(MissionControlTree.picture(in: CGRect(x: 1121, y: 13, width: 190, height: 129)),
+                       CGRect(x: 1136, y: 28, width: 160, height: 90))
+        // It has its display's shape: 1728x1117.
+        let small = MissionControlTree.picture(in: CGRect(x: 0, y: 0, width: 169.23, height: 129))
+        XCTAssertEqual(small.width / small.height, 1728.0 / 1117, accuracy: 0.001)
+        // Nothing left to cut a margin off.
+        XCTAssertEqual(MissionControlTree.picture(in: CGRect(x: 0, y: 0, width: 20, height: 20)).size, CGSize(width: 20, height: 20))
+    }
+
+    func testLabelWindowsCoverNoMoreThanTheName() {
+        let screen = CGRect(x: -1728, y: 324, width: 1728, height: 1200)
+        func frame(_ position: CGFloat, size: CGFloat = 0.2, isBand: Bool = true) -> CGRect {
+            MissionControlTree.floatingLabelFrame(screen, size: size, position: position, isBand: isBand)
+        }
+        XCTAssertEqual(frame(0.5), CGRect(x: -1728, y: 744, width: 1728, height: 360))
+        XCTAssertEqual(frame(1.0 / 6).maxY, screen.maxY - 20)
+        XCTAssertEqual(frame(5.0 / 6).minY, screen.minY + 20)
+        // The largest stays on its display.
+        XCTAssertEqual(frame(1.0 / 6, size: 0.5).maxY, screen.maxY)
+        XCTAssertEqual(frame(5.0 / 6, size: 0.5).minY, screen.minY)
+        // Up to macOS 26 it is as large as the display.
+        XCTAssertEqual(frame(0.5, isBand: false), screen)
     }
 
     func testPairsByOrderWhileTheBarOpens() {
@@ -40,6 +66,21 @@ final class ThumbnailFollowerTests: XCTestCase {
         let windows = [window(1, x: 500, y: -1000), window(2, x: 500, y: -60)] // the second is sliding in
         XCTAssertEqual(ThumbnailPairing.windows(windows, in: upper).map(\.id), [1])
         XCTAssertEqual(ThumbnailPairing.windows(windows, in: lower).map(\.id), [2])
+    }
+
+    func testAPickedSpaceCoversTheBarOnceItHasGrown() {
+        var zoom = ThumbnailFollower.Zoom()
+        func after(_ widths: [CGFloat]) -> Bool {
+            widths.forEach { zoom.move(to: $0, of: 3008) }
+            return zoom.isGrown
+        }
+        XCTAssertFalse(after([3008, 3008]), "Mission Control is just open")
+        XCTAssertFalse(after([160, 199, 1766, 3006]))
+        XCTAssertTrue(after([3008, 3008]))
+        // Opened from a fullscreen app, which shrinks into its thumbnail; then
+        // the desktop behind it is all there is.
+        zoom = .init()
+        XCTAssertFalse(after([3008, 2900, 1200, 160, 160, 3008]))
     }
 
     /// The way of a thumbnail as the bar opens, as measured.

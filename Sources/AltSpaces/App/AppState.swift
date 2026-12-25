@@ -24,6 +24,12 @@ final class AppState: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     private var screenObserver: NSObjectProtocol?
 
+    private func setLabelsBehindApps(_ isBehind: Bool) {
+        guard MissionControlTree.isInWindowManager else { return }
+        desktopLabels.isBehindApps = isBehind
+        switchHUD.isBehindApps = isBehind
+    }
+
     init() {
         menuBarNames = MenuBarNames(monitor: monitor, store: store)
         flashCoordinator = SwitchFlashCoordinator(store: store, hud: switchHUD, screens: desktopLabels)
@@ -61,6 +67,7 @@ final class AppState: ObservableObject {
             self?.flashCoordinator.missionControlDidOpen()
             self?.spaceSwitcher.missionControlDidOpen()
             self?.missionControlSlide.start()
+            self?.setLabelsBehindApps(true)
         }
         missionControlSlide.isPaused = { [weak self] in self?.missionControlLabel.awaitsThumbnails ?? false }
         missionControlSlide.labels = { [weak self] in
@@ -69,6 +76,7 @@ final class AppState: ObservableObject {
         missionControlLabel.didClose = { [weak self] in
             self?.spaceSwitcher.missionControlDidClose()
             self?.missionControlSlide.stop()
+            self?.setLabelsBehindApps(false)
             self?.flashCoordinator.missionControlDidClose()
             // Spaces may have been added or removed there: give new ones their
             // labels once macOS reports the current Space reliably again.

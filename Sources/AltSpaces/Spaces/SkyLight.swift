@@ -120,6 +120,16 @@ enum SkyLight {
         return id == 0 ? nil : id
     }
 
+    private typealias WindowFrameFn = @convention(c) (ConnectionID, CGWindowID, UnsafeMutablePointer<CGRect>) -> Int32
+    private static let windowFrameFn = symbol("SLSGetScreenRectForWindow", as: WindowFrameFn.self)
+
+    /// Where a window is, from the top left. The quickest there is to ask.
+    static func frame(ofWindow id: CGWindowID) -> CGRect? {
+        var frame = CGRect.zero
+        guard let windowFrameFn, windowFrameFn(connection, id, &frame) == 0 else { return nil }
+        return frame
+    }
+
     /// Spaces a set of windows belong to. Mask 0x7 = all spaces (current, other, user).
     static func spaces(forWindows windowIDs: [CGWindowID]) -> [SpaceID] {
         guard let fn = copySpacesForWindowsFn, !windowIDs.isEmpty else { return [] }

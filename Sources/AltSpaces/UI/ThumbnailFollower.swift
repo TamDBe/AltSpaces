@@ -61,6 +61,8 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
         /// Frames since it last did.
         var framesUnread = 0
         var isReading = false
+        /// When its windows were last read in full.
+        var describedAt: CFTimeInterval = 0
 
         init(area: CGRect, onFrame: @escaping (Beat, CADisplayLink) -> Void) {
             self.area = area
@@ -108,6 +110,7 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
             self.surfaces = surfaces
             isClosing = false
             movedAt = now
+            awakeUntil = now + 0.5
             for surface in surfaces {
                 surface.hasZoomed = false
                 surface.zoom = Zoom()
@@ -165,6 +168,8 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
     var isHidden = false {
         didSet {
             lock.withLock {
+                isUnseen = isHidden
+                if !isHidden { awakeUntil = max(awakeUntil, CACurrentMediaTime() + 0.5) }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 surfaces.forEach { $0.root.isHidden = isHidden }
@@ -189,17 +194,31 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
 
     private func frame(_ beat: Beat, _ link: CADisplayLink) {
         let length = min(max(link.targetTimestamp - link.timestamp, 0.004), 0.02)
-        // Mostly nothing moves. Then one look per frame is enough to see
-        // something set off.
-        let now = CACurrentMediaTime()
-        let isResting = lock.withLock {
-            now - movedAt > 0.3 && lifted == nil && !isClosing && surfaces.allSatisfy { $0.coveredUntil == 0 }
+        func wait(until part: Double) {
+            let left = link.timestamp + part * length - CACurrentMediaTime()
+            if left > 0 { usleep(UInt32(left * 1_000_000)) }
+        }
+        // With the names hidden, all there is to know is when the thumbnails are gone.
+        let (isUnseen, isDue) = lock.withLock { () -> (Bool, Bool) in
+            let now = CACurrentMediaTime(), isDue = self.isUnseen && now - lookedAt > 0.05
+            if isDue { lookedAt = now }
+            return (self.isUnseen, isDue)
+        }
+        if isUnseen {
+            guard isDue else { return }
+            reads.async { [self] in follow(for: nil) }
+            scan()
+            return
+        }
+        if isResting() {
+            wait(until: 0.25)
+            guard hasMoved(beat) else { return }
+            lock.withLock { movedAt = CACurrentMediaTime() }
         }
         // The second look is for when WindowManager was late. (At 120 Hz the next
         // frame does that.)
-        for part in isResting || length < 0.012 ? [0.25] : [0.25, 0.6] {
-            let left = link.timestamp + part * length - CACurrentMediaTime()
-            if left > 0 { usleep(UInt32(left * 1_000_000)) }
+        for part in length < 0.012 ? [0.25] : [0.25, 0.6] {
+            wait(until: part)
             if part == 0.25 { foresee(beat) }
             guard lock.withLock({ () -> Bool in
                 guard !beat.isReading else { return false }
@@ -207,11 +226,47 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
                 return true
             }) else { continue }
             reads.async { [self] in
-                follow()
+                follow(for: beat)
                 lock.withLock { beat.isReading = false }
             }
         }
         scan()
+    }
+
+    // MARK: At rest
+
+    /// Mostly nothing moves while Mission Control is open.
+    private func isResting() -> Bool {
+        lock.withLock {
+            let now = CACurrentMediaTime()
+            return now > awakeUntil && now - movedAt > 0.1 && lifted == nil && !isClosing
+                && surfaces.allSatisfy { $0.coveredUntil == 0 }
+        }
+    }
+
+    /// Asks for one thumbnail only: they set off together. What else there might
+    /// be is looked for now and then.
+    private func hasMoved(_ beat: Beat) -> Bool {
+        let (known, isDue) = lock.withLock { () -> (Thumbnail?, Bool) in
+            let now = CACurrentMediaTime(), isDue = now - lookedAt > 0.2
+            if isDue { lookedAt = now }
+            return (thumbnails.values.first { beat.area.intersects($0.frame) }, isDue)
+        }
+        if isDue {
+            reads.async { [self] in follow(for: nil) }
+            scan()
+        }
+        guard let known else { return false }
+        return SkyLight.frame(ofWindow: known.id) != known.frame
+    }
+    private var lookedAt: CFTimeInterval = 0
+    private var awakeUntil: CFTimeInterval = 0
+    /// `isHidden`, for the other threads.
+    private var isUnseen = false
+
+    /// Something is about to move, or to appear: looks closely for a while.
+    func wake(for duration: CFTimeInterval = 0.5) {
+        lock.withLock { awakeUntil = max(awakeUntil, CACurrentMediaTime() + duration) }
     }
 
     /// Where a thumbnail was in the last frames, and where it's going.
@@ -301,13 +356,20 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
     private var isForeseen = false
 
     /// Reads where the known windows are, and moves the labels there.
-    private func follow() {
-        let ids = lock.withLock { Array(thumbnails.keys) + Array(fronts.keys) }
+    /// `beat`: only on its display. The others' are read in step with theirs.
+    private func follow(for beat: Beat?) {
+        let ids = lock.withLock { () -> [CGWindowID] in
+            guard let beat, lifted == nil, beats.count > 1 else { return Array(thumbnails.keys) + Array(fronts.keys) }
+            func isElsewhere(_ frame: CGRect) -> Bool {
+                !beat.area.intersects(frame) && beats.contains { $0.area.intersects(frame) }
+            }
+            return thumbnails.values.filter { !isElsewhere($0.frame) }.map(\.id) + fronts.filter { !isElsewhere($0.value) }.map(\.key)
+        }
         guard !ids.isEmpty else { return }
-        let found = Self.sort(Self.describe(ids))
+        let found = positions(of: ids, for: beat) ?? Self.sort(Self.describe(ids))
         let changed = lock.withLock {
             guard !surfaces.isEmpty else { return false }
-            beats.forEach { $0.isRead = true }
+            if let beat { beat.isRead = true } else { beats.forEach { $0.isRead = true } }
             let before = thumbnails, beforeFronts = fronts
             // Others may have been found meanwhile: only touch those asked about.
             for id in ids {
@@ -322,13 +384,35 @@ final class ThumbnailFollower: NSObject, @unchecked Sendable {
         if changed { tell() }
     }
 
+    /// Only where they are, which is a lot less work than all about them. Nil if
+    /// more is needed: one is gone, or may be lifted, and every so often.
+    private func positions(of ids: [CGWindowID], for beat: Beat?) -> (thumbnails: [CGWindowID: Thumbnail], fronts: [CGWindowID: CGRect])? {
+        guard let beat, !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return nil }
+        let known = lock.withLock { () -> (thumbnails: [CGWindowID: Thumbnail], fronts: [CGWindowID: CGRect])? in
+            let now = CACurrentMediaTime()
+            guard lifted == nil, now - beat.describedAt < 0.05 else { beat.describedAt = now; return nil }
+            return (thumbnails, fronts)
+        }
+        guard var known else { return nil }
+        for id in ids {
+            guard let frame = SkyLight.frame(ofWindow: id) else { return nil }
+            if let old = known.thumbnails[id] {
+                known.thumbnails[id] = Thumbnail(id: id, frame: frame, isLifted: old.isLifted)
+            } else if known.fronts[id] != nil {
+                known.fronts[id] = frame
+            }
+        }
+        return known
+    }
+
     /// Looks for new windows. (macOS only announces some of them.)
     private func scan() {
         guard lock.withLock({ () -> Bool in
-            // Once per frame of the slower display will do.
-            guard !isScanning, !surfaces.isEmpty, CACurrentMediaTime() - scannedAt > 0.012 else { return false }
+            // Once per frame of the slower display will do, and less if nothing moves.
+            let now = CACurrentMediaTime()
+            guard !isScanning, !surfaces.isEmpty, now - scannedAt > (now - movedAt < 0.1 ? 0.012 : 0.03) else { return false }
             isScanning = true
-            scannedAt = CACurrentMediaTime()
+            scannedAt = now
             return true
         }) else { return }
         scans.async { [self] in

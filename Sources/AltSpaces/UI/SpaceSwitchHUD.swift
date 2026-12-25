@@ -60,6 +60,12 @@ final class SpaceSwitchHUD {
     /// one Space (unlike desktop level).
     static let level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
 
+    /// While Mission Control is open on macOS 27 (see DesktopLabelController.isBehindApps).
+    var isBehindApps = false {
+        didSet { for label in labels.values where label.window.level != level { label.window.level = level } }
+    }
+    private var level: NSWindow.Level { isBehindApps ? DesktopLabelController.desktopLevel : Self.level }
+
     /// While true (e.g. Create Spaces Now has Mission Control open), Space
     /// changes are only tracked, never shown; `resume()` resyncs afterwards.
     private(set) var isSuspended = false
@@ -420,7 +426,7 @@ final class SpaceSwitchHUD {
         let model = SpaceSwitchHUDModel(name: name)
         let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.level = Self.level
+        window.level = level
         // No .canJoinAllSpaces: the window must belong to this Space only.
         // .stationary keeps macOS from dragging it to the active Space when
         // AltSpaces becomes the active app (tested: floating windows without it

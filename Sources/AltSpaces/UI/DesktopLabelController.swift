@@ -12,7 +12,7 @@ import SwiftUI
 @MainActor
 final class DesktopLabelController {
     nonisolated private static let enabledKey = "showDesktopLabel"
-    private static let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+    static let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
 
     nonisolated static var storedIsEnabled: Bool {
         UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
@@ -27,7 +27,14 @@ final class DesktopLabelController {
     }
 
     /// Over app windows, in Mission Control too (its Spaces bar is above that).
-    private var level: NSWindow.Level { SettingsStore.shared.desktopLabelOnTop ? .floating : Self.desktopLevel }
+    private var level: NSWindow.Level { SettingsStore.shared.desktopLabelOnTop && !isBehindApps ? .floating : Self.desktopLevel }
+
+    /// macOS 27: while Mission Control is open the labels are behind app windows,
+    /// or its thumbnails would leave some of those out (see floatingLabelFrame).
+    /// They aren't shown there anyway.
+    var isBehindApps = false {
+        didSet { for overlay in overlays.values where overlay.window.level != level { overlay.window.level = level } }
+    }
     func updateLevel() {
         for overlay in overlays.values where overlay.window.level != level {
             overlay.window.level = level

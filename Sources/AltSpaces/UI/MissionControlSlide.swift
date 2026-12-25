@@ -32,6 +32,8 @@ final class MissionControlSlide {
 
     func start() {
         guard link == nil else { return }
+        // On macOS 27 there are none unless they are behind app windows.
+        guard !MissionControlTree.isInWindowManager || !labels().isEmpty else { return }
         motions = [:]
         findWallpapers()
         // In step with the screen: a plain timer drifts against it, so the

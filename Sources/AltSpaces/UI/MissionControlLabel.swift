@@ -123,7 +123,10 @@ final class MissionControlLabel {
             // Nothing tells (the Dock accepts an observer, then stays silent),
             // but Mission Control opens with new windows. The timer is for
             // when that goes unnoticed.
-            SkyLight.onWindowCreated { [weak self] in self?.lookForSpacesBar() }
+            SkyLight.onWindowCreated { [weak self] in
+                self?.follower?.wake(for: 0.25)
+                self?.lookForSpacesBar()
+            }
             pollTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.lookForSpacesBar() }
             }
@@ -427,8 +430,8 @@ final class MissionControlLabel {
         /// macOS 27: how far down the overlay's window goes. No further than
         /// needed: what is drawn in one as big as the display is often held back
         /// for half a second as thumbnails move. That was so in 4 of 10 openings
-        /// after a pause, and in 2 of 25 with all of this: a low window that
-        /// joins all Spaces, stays on the screen and has no animations in it.
+        /// after a pause, and in 1 of 25 with all of this: a low window that
+        /// stays on the screen and has no animations in it.
         /// Why macOS does it isn't known.
         ///
         /// Not changed in use, unless the bar is taller: macOS stretches the names
@@ -449,12 +452,11 @@ final class MissionControlLabel {
             window.orderOut(nil)
         }
 
-        /// Puts the window above Mission Control.
+        /// Puts the window above Mission Control, on a layer of its own. On macOS 27
+        /// that also keeps it from hiding windows: a thumbnail leaves out those
+        /// that lie within another window of their Space, however transparent.
         func orderFront() {
             window.orderFrontRegardless()
-            // On 27 it joins all Spaces instead (see collectionBehavior): on a
-            // layer of its own it is held back too (see reach).
-            guard !MissionControlTree.isInWindowManager else { return }
             if !SkyLight.moveToOverlaySpace(CGWindowID(window.windowNumber)) {
                 MissionControlLabel.log.notice("overlay on spaces \(SkyLight.spaces(forWindows: [CGWindowID(self.window.windowNumber)]), privacy: .public)")
             }
@@ -685,7 +687,9 @@ final class MissionControlLabel {
         if barWatch?.isDue == true { return }
         if bars.contains(where: { $0.list == nil }) { findLists() }
         // Spaces can be added, removed and reordered while we're open.
-        if CACurrentMediaTime() - spacesRead > 0.25 { readSpaces() }
+        // On 27 that changes the thumbnails too: rarely enough without.
+        let now = CACurrentMediaTime()
+        if now - spacesRead > (follower == nil || now - thumbnailsChangedAt < 1 ? 0.25 : 1) { readSpaces() }
         for bar in bars {
             track(bar)
             if closingSince != nil { return } // found out just now
@@ -1004,6 +1008,7 @@ final class MissionControlLabel {
     /// So they go just before.
     private func vanish(_ reason: String) {
         guard let follower, isOpen, !isDragging else { return }
+        follower.wake()
         follower.isHidden = true
         let generation = self.generation
         Self.log.notice("closing (\(reason, privacy: .public)): names go")
@@ -1141,6 +1146,7 @@ final class MissionControlLabel {
             return
         }
         guard isOpen else { return }
+        follower?.wake()
         if type == .leftMouseDragged {
             if pickedUp == nil, let press, Self.picksUp(press.point, point) { pickedUp = point }
             // Right away, like the Dock: on the next tick of a timer the label

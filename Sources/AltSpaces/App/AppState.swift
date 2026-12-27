@@ -30,7 +30,11 @@ final class AppState: ObservableObject {
         menuBarNames = MenuBarNames(monitor: monitor, store: store)
         flashCoordinator = SwitchFlashCoordinator(store: store, hud: switchHUD, screens: desktopLabels)
         provisioner = SpaceProvisioner(monitor: monitor, store: store)
-        missionControlLabel.workingDisplay = { [weak self] in self?.monitor.current?.displayUUID }
+        missionControlLabel.workingDisplay = { [weak self] in
+            // Going to another display changes no Space, so nothing refreshed the
+            // monitor. (Before macOS 27 the shortcut does, unless it's open already.)
+            MissionControlTree.isInWindowManager ? self?.monitor.snapshot().current?.displayUUID : self?.monitor.current?.displayUUID
+        }
         missionControlLabel.screenForDisplay = { [weak self] in self?.desktopLabels.screen(forDisplay: $0) }
         missionControlLabel.spacesForBars = { [weak self] in
             guard let self else { return [] }

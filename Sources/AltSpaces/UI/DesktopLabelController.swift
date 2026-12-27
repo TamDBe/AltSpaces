@@ -27,43 +27,34 @@ final class DesktopLabelController {
     }
 
     /// Over app windows, in Mission Control too (its Spaces bar is above that).
-    private var level: NSWindow.Level { SettingsStore.shared.desktopLabelOnTop && !isBehindApps ? .floating : Self.desktopLevel }
+    private var level: NSWindow.Level { SettingsStore.shared.desktopLabelOnTop ? .floating : Self.desktopLevel }
 
-    /// macOS 27: while Mission Control is open the labels are behind app windows,
-    /// or its thumbnails would leave some of those out (see floatingLabelFrame).
-    /// They aren't shown there anyway.
-    var isBehindApps = false {
-        didSet { for overlay in overlays.values where overlay.window.level != level { overlay.window.level = level } }
-    }
     func updateLevel() {
-        for overlay in overlays.values where overlay.window.level != level {
-            overlay.window.level = level
-            guard MissionControlTree.isInWindowManager else { continue }
-            overlay.window.collectionBehavior.subtract([.stationary, .transient])
-            overlay.window.collectionBehavior.insert(spacesBehavior)
-        }
-        layOut()
+        for overlay in overlays.values where overlay.window.level != level { overlay.window.level = level }
     }
 
-    /// The names' size or place changed.
-    func layOut() {
-        for overlay in overlays.values { if let screen = overlay.window.screen { layOut(overlay.window, on: screen) } }
-    }
-    private func layOut(_ window: NSWindow, on screen: NSScreen) {
-        guard MissionControlTree.isInWindowManager else { return }
-        let settings = SettingsStore.shared
-        // Behind app windows it covers none.
-        let isFloating = settings.desktopLabelOnTop
-        MissionControlTree.layOutFloatingLabel(window, on: screen.frame, size: settings.desktopSize,
-                                               position: settings.desktopPosition.yFraction, isBand: isFloating)
-    }
-    private var spacesBehavior: NSWindow.CollectionBehavior {
-        SettingsStore.shared.desktopLabelOnTop ? MissionControlTree.floatingLabelBehavior : .stationary
-    }
+    /// macOS 27: a name is shown on its desktop, but its window *is* far off all
+    /// displays. Mission Control draws its thumbnails from where windows are:
+    /// there the name would be a second one, and hide the app windows behind it
+    /// (see floatingLabelFrame). On the desktop it stays through all of it.
+    private static let away: CGFloat = MissionControlTree.isInWindowManager ? 60_000 : 0
 
-    private struct Overlay {
+    @MainActor private struct Overlay {
         let window: NSWindow
         let model: DesktopLabelModel
+        let screen: NSScreen
+
+        /// Shows the window on its display, wherever it is. True if it already was.
+        /// AppKit passes a new window's frame on a little later, which undoes this:
+        /// so it takes more than one go.
+        @discardableResult func place() -> Bool {
+            guard DesktopLabelController.away != 0 else { return true }
+            let id = CGWindowID(window.windowNumber), top = NSScreen.screens.first?.frame.maxY ?? 0
+            let shown = CGRect(origin: CGPoint(x: screen.frame.minX, y: top - screen.frame.maxY), size: screen.frame.size)
+            if SkyLight.frame(ofWindow: id) == shown { return true }
+            SkyLight.setTransform(CGAffineTransform(translationX: -shown.minX, y: -shown.minY), ofWindow: id)
+            return false
+        }
     }
 
     /// Keyed by Space. Each window belongs to its own Space (no .canJoinAllSpaces),
@@ -88,7 +79,8 @@ final class DesktopLabelController {
                 overlays[id] = nil
                 continue
             }
-            if let space = live[id], !isAway(overlay.window, from: space) {
+            overlay.place()
+            if let space = live[id], !isAway(overlay.screen.frame, from: space) {
                 overlay.model.name = store.displayName(for: space)
                 overlay.model.style = store.style(for: space)
             } else {
@@ -105,6 +97,11 @@ final class DesktopLabelController {
             let overlay = makeOverlay(on: screen, name: store.displayName(for: space), space: space.id, visible: isCurrent,
                                       fullscreen: space.kind == .fullscreen)
             overlay.model.style = store.style(for: space)
+            if Self.away != 0 {
+                overlays[space.id] = overlay
+                revealWhenPlaced(space.id)
+                continue
+            }
             if !isCurrent {
                 guard SkyLight.moveWindow(CGWindowID(overlay.window.windowNumber), toSpace: space.id) else {
                     overlay.window.close() // falls back to creating it on first visit
@@ -134,6 +131,7 @@ final class DesktopLabelController {
                 let wid = CGWindowID(overlay.window.windowNumber)
                 if SkyLight.spaces(forWindows: [wid]) != [id] { SkyLight.moveWindow(wid, toSpace: id) }
                 if SkyLight.spaces(forWindows: [wid]) == [id], attempt >= 2 {
+                    overlay.place()
                     overlay.window.alphaValue = 1
                 } else if attempt < 8 {
                     self.revealWhenSettled(id, attempt: attempt + 1)
@@ -145,19 +143,42 @@ final class DesktopLabelController {
         }
     }
 
+    /// macOS 27: shows a new label once it has stayed where it belongs, on its
+    /// own Space (the window server takes it for one of the main display's), for
+    /// a few frames.
+    private func revealWhenPlaced(_ id: SkyLight.SpaceID, attempt: Int = 0, good: Int = 0) {
+        guard let overlay = overlays[id] else { return }
+        let wid = CGWindowID(overlay.window.windowNumber)
+        let isPlaced = overlay.place(), isHome = SkyLight.spaces(forWindows: [wid]) == [id]
+        if !isHome { SkyLight.moveWindow(wid, toSpace: id) }
+        let good = isPlaced && isHome ? good + 1 : 0
+        if good == 6 { overlay.window.alphaValue = 1 }
+        // The window server may still move it a little later.
+        guard good < 30 else { return }
+        guard attempt < 300 else {
+            if good < 6 { overlay.window.close(); overlays[id] = nil } // made anew at the next chance
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            MainActor.assumeIsolated {
+                guard self?.overlays[id]?.window === overlay.window else { return }
+                self?.revealWhenPlaced(id, attempt: attempt + 1, good: good)
+            }
+        }
+    }
+
     var slidingLabels: [MissionControlSlide.Label] {
         overlays.compactMap { id, overlay in
-            guard !overlay.window.collectionBehavior.contains(.transient), // not in Mission Control at all
-                  let view = overlay.window.contentView?.subviews.first, let screen = overlay.window.screen else { return nil }
-            return .init(space: id, view: view, screen: screen)
+            guard let view = overlay.window.contentView?.subviews.first else { return nil }
+            return .init(space: id, view: view, screen: overlay.screen)
         }
     }
 
     /// The Space was moved to another display (dragged there in Mission Control,
     /// or its own was disconnected), and its label wasn't: it needs a new one.
-    func isAway(_ window: NSWindow, from space: SpaceInfo) -> Bool {
+    func isAway(_ frame: CGRect, from space: SpaceInfo) -> Bool {
         guard let screen = screen(forDisplay: space.displayUUID) else { return false }
-        return !screen.frame.contains(NSPoint(x: window.frame.midX, y: window.frame.midY))
+        return !screen.frame.contains(NSPoint(x: frame.midX, y: frame.midY))
     }
 
     /// Screens changed: rebuild so labels match new geometry.
@@ -196,7 +217,7 @@ final class DesktopLabelController {
         window.level = level
         // Owned by this Space only, so it moves with the Space during a switch.
         // A fullscreen app's Space only takes auxiliary windows.
-        window.collectionBehavior = [spacesBehavior, .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
+        window.collectionBehavior = [.stationary, .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
@@ -209,12 +230,11 @@ final class DesktopLabelController {
         let container = NSView(frame: host.frame)
         container.addSubview(host)
         window.contentView = container
-        window.setFrame(screen.frame, display: false)
-        layOut(window, on: screen)
-        window.alphaValue = visible ? 1 : 0 // hidden until moved to its Space
+        window.setFrame(screen.frame.offsetBy(dx: Self.away, dy: 0), display: false)
+        window.alphaValue = visible && Self.away == 0 ? 1 : 0 // hidden until moved to its Space
         window.orderFront(nil)
         guardDrift(window, space: id)
-        return Overlay(window: window, model: model)
+        return Overlay(window: window, model: model, screen: screen)
     }
 
     func screen(forDisplay displayUUID: String) -> NSScreen? {

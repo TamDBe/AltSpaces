@@ -59,8 +59,8 @@ enum MissionControlTree {
     }
 
     /// Fits the window, whose content is a view as large as the display.
-    @MainActor static func layOutFloatingLabel(_ window: NSWindow, on screen: CGRect, size: CGFloat, position: CGFloat, isBand: Bool = isInWindowManager) {
-        let frame = floatingLabelFrame(screen, size: size, position: position, isBand: isBand)
+    @MainActor static func layOutFloatingLabel(_ window: NSWindow, on screen: CGRect, size: CGFloat, position: CGFloat) {
+        let frame = floatingLabelFrame(screen, size: size, position: position)
         if window.frame != frame { window.setFrame(frame, display: false) }
         guard let host = window.contentView?.subviews.first else { return }
         host.frame = CGRect(x: 0, y: screen.minY - frame.minY, width: screen.width, height: screen.height)

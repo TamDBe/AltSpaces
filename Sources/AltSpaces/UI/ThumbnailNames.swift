@@ -20,7 +20,7 @@ import os
 final class ThumbnailNames {
     private static let log = Logger(subsystem: "app.altspaces.AltSpaces", category: "thumbnailnames")
     /// In front of the names on the desktop and on arrival, which would cover it:
-    /// it would be missing until those step back (see isBehindApps).
+    /// it would be missing until those step back (see SpaceSwitchHUD.isBehindApps).
     private static let level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 5)
     private static let away = CGAffineTransform(translationX: 100_000, y: 0)
 
@@ -192,7 +192,9 @@ final class ThumbnailNames {
     }
 
     private func readWindows() {
-        let own = Set(strips.values.flatMap(\.ids) + spares.values.flatMap(\.ids))
+        // Not our labels: they are elsewhere than the list says (see
+        // DesktopLabelController.away), or behind app windows in Mission Control.
+        let own = Set(NSApp.windows.filter { $0.ignoresMouseEvents && $0.windowNumber > 0 }.map { CGWindowID($0.windowNumber) })
         windows = [:]
         for info in CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [] {
             guard let layer = info[kCGWindowLayer as String] as? Int, (0..<20).contains(layer),

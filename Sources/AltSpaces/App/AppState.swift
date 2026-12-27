@@ -26,12 +26,6 @@ final class AppState: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     private var screenObserver: NSObjectProtocol?
 
-    private func setLabelsBehindApps(_ isBehind: Bool) {
-        guard MissionControlTree.isInWindowManager else { return }
-        desktopLabels.isBehindApps = isBehind
-        switchHUD.isBehindApps = isBehind
-    }
-
     init() {
         menuBarNames = MenuBarNames(monitor: monitor, store: store)
         flashCoordinator = SwitchFlashCoordinator(store: store, hud: switchHUD, screens: desktopLabels)
@@ -77,7 +71,7 @@ final class AppState: ObservableObject {
             self?.flashCoordinator.missionControlDidOpen()
             self?.spaceSwitcher.missionControlDidOpen()
             self?.missionControlSlide.start()
-            self?.setLabelsBehindApps(true)
+            if MissionControlTree.isInWindowManager { self?.switchHUD.isBehindApps = true }
         }
         missionControlSlide.isPaused = { [weak self] in self?.missionControlLabel.awaitsThumbnails ?? false }
         missionControlSlide.labels = { [weak self] in
@@ -86,7 +80,7 @@ final class AppState: ObservableObject {
         missionControlLabel.didClose = { [weak self] in
             self?.spaceSwitcher.missionControlDidClose()
             self?.missionControlSlide.stop()
-            self?.setLabelsBehindApps(false)
+            if MissionControlTree.isInWindowManager { self?.switchHUD.isBehindApps = false }
             self?.flashCoordinator.missionControlDidClose()
             // Spaces may have been added or removed there: give new ones their
             // labels once macOS reports the current Space reliably again.
@@ -153,15 +147,12 @@ final class AppState: ObservableObject {
                 self?.updateDesktopLabels() // adds or drops fullscreen apps' labels
             }
             .store(in: &cancellables)
-        if MissionControlTree.isInWindowManager { // label windows are as small as the names allow
+        if MissionControlTree.isInWindowManager { // the arrival labels' windows are as small as the names allow
             settings.$desktopPosition.map { _ in }
-                .merge(with: settings.$desktopSize.map { _ in }, settings.$flashSize.map { _ in })
-                .dropFirst(3)
+                .merge(with: settings.$flashSize.map { _ in })
+                .dropFirst(2)
                 .receive(on: RunLoop.main) // after the new value is stored
-                .sink { [weak self] in
-                    self?.desktopLabels.layOut()
-                    self?.switchHUD.layOut()
-                }
+                .sink { [weak self] in self?.switchHUD.layOut() }
                 .store(in: &cancellables)
         }
         settings.$desktopLabelOverFullscreen

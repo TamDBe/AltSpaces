@@ -7,6 +7,7 @@ import AppKit
 /// Space) and leaves our label windows where they are. So while it is open, each
 /// label's text follows its Space's wallpaper; the label window itself stays
 /// put, which keeps the text from showing on a neighbouring display.
+/// (Not on macOS 27: there the windows slide along in Mission Control too.)
 ///
 /// Picking a Space is different: there the Dock zooms that Space's windows in
 /// together, our labels included, so the text must stay where it is in its window.
@@ -31,9 +32,7 @@ final class MissionControlSlide {
     private var motions: [SkyLight.SpaceID: Motion] = [:]
 
     func start() {
-        guard link == nil else { return }
-        // On macOS 27 there are none unless they are behind app windows.
-        guard !MissionControlTree.isInWindowManager || !labels().isEmpty else { return }
+        guard link == nil, !MissionControlTree.isInWindowManager else { return }
         motions = [:]
         findWallpapers()
         // In step with the screen: a plain timer drifts against it, so the
@@ -44,16 +43,7 @@ final class MissionControlSlide {
         follow()
     }
 
-    @objc private func frame(_ link: CADisplayLink) {
-        // On macOS 27 every look is a request to a busy window server: while
-        // nothing moves, half of them will do.
-        if MissionControlTree.isInWindowManager, motions.values.allSatisfy({ $0.step == 0 }) {
-            skips.toggle()
-            if skips { return }
-        }
-        follow()
-    }
-    private var skips = false
+    @objc private func frame(_ link: CADisplayLink) { follow() }
 
     func stop() {
         link?.invalidate()
@@ -61,13 +51,14 @@ final class MissionControlSlide {
         for label in labels() { place(label.view, 0) }
     }
 
-    /// The Dock's (macOS 27: WindowManager's) windows below the desktop level that belong to one Space.
+    /// The Dock's windows below the desktop level that belong to one Space.
     private func findWallpapers() {
         searched = CACurrentMediaTime()
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
         let desktop = Int(CGWindowLevelForKey(.desktopWindow))
         var found: [SkyLight.SpaceID: CGWindowID] = [:]
         for info in CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? [] {
-            guard let owner = info[kCGWindowOwnerName as String] as? String, MissionControlTree.wallpaperOwners.contains(owner),
+            guard (info[kCGWindowOwnerPID as String] as? pid_t) == dock.processIdentifier,
                   let layer = info[kCGWindowLayer as String] as? Int, layer < desktop,
                   let number = info[kCGWindowNumber as String] as? CGWindowID else { continue }
             let spaces = SkyLight.spaces(forWindows: [number])
@@ -81,7 +72,7 @@ final class MissionControlSlide {
         let labels = self.labels()
         let now = CACurrentMediaTime()
         // Spaces can be added while Mission Control is open.
-        if now - searched > (MissionControlTree.isInWindowManager ? 2 : 0.5), labels.contains(where: { wallpapers[$0.space] == nil }) { findWallpapers() }
+        if now - searched > 0.5, labels.contains(where: { wallpapers[$0.space] == nil }) { findWallpapers() }
         let wanted = Set(labels.compactMap { wallpapers[$0.space] })
         guard !wanted.isEmpty else { return }
         var ids = wanted.map { UnsafeRawPointer(bitPattern: UInt($0)) }

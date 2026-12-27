@@ -60,7 +60,9 @@ final class SpaceSwitchHUD {
     /// one Space (unlike desktop level).
     static let level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
 
-    /// While Mission Control is open on macOS 27 (see DesktopLabelController.isBehindApps).
+    /// While Mission Control is open on macOS 27: in front of app windows, its
+    /// thumbnails would leave some of those out (see floatingLabelFrame). The
+    /// names aren't shown there anyway.
     var isBehindApps = false {
         didSet { for label in labels.values where label.window.level != level { label.window.level = level } }
     }
@@ -251,7 +253,7 @@ final class SpaceSwitchHUD {
         let displays = Set(spaces.map(\.displayUUID))
         active = active.filter { displays.contains($0.key) } // disconnected ones
         for (id, label) in labels {
-            if let space = live[id], wants(space.kind), isShown(id) || !screens.isAway(label.window, from: space) {
+            if let space = live[id], wants(space.kind), isShown(id) || !screens.isAway(label.window.frame, from: space) {
                 label.model.name = store.displayName(for: space)
                 label.model.style = store.style(for: space)
             } else {
@@ -316,8 +318,7 @@ final class SpaceSwitchHUD {
     }
 
     var slidingLabels: [MissionControlSlide.Label] {
-        guard !MissionControlTree.isInWindowManager else { return [] } // not in Mission Control at all
-        return labels.compactMap { id, label in
+        labels.compactMap { id, label in
             guard let view = label.window.contentView?.subviews.first, let screen = label.window.screen else { return nil }
             return .init(space: id, view: view, screen: screen)
         }

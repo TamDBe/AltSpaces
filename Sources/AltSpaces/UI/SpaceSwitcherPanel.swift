@@ -102,7 +102,7 @@ final class SpaceSwitcherController {
                 armed = true
                 bar?.stepHighlight(id == 1 ? 1 : -1)
             } else {
-                openMissionControl()
+                openMissionControl(step: id == 1 ? 1 : -1)
             }
         case 10: armed = true; bar?.stepHighlight(-1)
         case 11: armed = true; bar?.stepHighlight(1)
@@ -111,7 +111,8 @@ final class SpaceSwitcherController {
         }
     }
 
-    private func openMissionControl() {
+    /// `step`: which way the first highlight goes. (Before macOS 27 always forward.)
+    private func openMissionControl(step: Int) {
         willOpen()
         Self.log.notice("shortcut: open mission control")
         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
@@ -121,7 +122,7 @@ final class SpaceSwitcherController {
         // The shortcut needs ⌥ down. A quick tap may have let go of it while
         // Mission Control was being asked to open: have poll() notice that.
         modifierHeld = true
-        if MissionControlTree.isInWindowManager { stepsDue = 1 }
+        if MissionControlTree.isInWindowManager { stepsDue = step }
         expandBar(attempt: 0)
         stepWhenShown(since: CACurrentMediaTime())
     }
@@ -316,7 +317,7 @@ final class SpaceSwitcherController {
     /// How long after Mission Control opened (macOS 27) the bar may first expand:
     /// not while it still opens. Measured on 27.3.1: never up to 0.38 s after
     /// its windows appeared, always from 0.42 s.
-    private static let barReady: CFTimeInterval = 0.36
+    private static let barReady: CFTimeInterval = 0.34
 
     /// macOS 27: tells it that the pointer touched the bar, until it listens.
     private func touchBar(opened: CFTimeInterval? = nil, started: CFTimeInterval = CACurrentMediaTime()) {
@@ -326,7 +327,7 @@ final class SpaceSwitcherController {
         if let opened {
             wait = opened + Self.barReady - now
             if wait <= 0 {
-                wait = 0.05
+                wait = 0.012
                 if let point = barCenter(), !barTouch.touch(at: point) { Self.log.error("can't reach the Spaces bar") }
             }
         }

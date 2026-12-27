@@ -635,8 +635,8 @@ final class MissionControlLabel {
         var labels: [CGWindowID: ThumbnailFollower.Label] = [:]
         for (id, key) in pairs {
             for bar in bars {
-                if let layer = bar.overlay.label(key), let rect = bar.items.first(where: { $0.key == key })?.rect {
-                    labels[id] = .init(layer: layer, area: bar.area, place: CGPoint(x: rect.midX, y: rect.midY))
+                if let layer = bar.overlay.label(key), bar.items.contains(where: { $0.key == key }) {
+                    labels[id] = .init(layer: layer, area: bar.area)
                 }
             }
         }

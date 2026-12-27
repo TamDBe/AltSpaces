@@ -68,6 +68,16 @@ final class ThumbnailFollowerTests: XCTestCase {
         XCTAssertEqual(ThumbnailPairing.windows(windows, in: lower).map(\.id), [2])
     }
 
+    /// The highlight waits for the thumbnails to slide in, or it freezes.
+    func testHighlightWaitsUntilThumbnailsAreUnderWay() {
+        var start = ThumbnailFollower.Start(frame: CGRect(x: 0, y: -80, width: 160, height: 90), time: 10)
+        XCTAssertFalse(start.isPast(10.07), "about to set off")
+        XCTAssertTrue(start.isPast(10.3), "stands still: was there already")
+        start.setOffAt = 10.24
+        XCTAssertFalse(start.isPast(10.26), "macOS may hold back what is drawn now")
+        XCTAssertTrue(start.isPast(10.3))
+    }
+
     /// Mission Control was opened from a fullscreen app.
     func testAFullscreenSpaceHasAllButShrunk() {
         let area = CGRect(x: 0, y: 0, width: 3008, height: 1692), thumbnail = window(10, x: 690) // its picture is 140 wide

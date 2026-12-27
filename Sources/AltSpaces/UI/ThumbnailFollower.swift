@@ -51,6 +51,22 @@ final class ThumbnailFollower: @unchecked Sendable {
     /// The displays whose Space shrinks as Mission Control opens, and when it opened.
     private var homes: [CGRect] = []
     private var startedAt: CFTimeInterval = 0
+    /// Where and when a thumbnail was first seen, and when it was first seen elsewhere.
+    struct Start {
+        let frame: CGRect
+        let time: CFTimeInterval
+        var setOffAt: CFTimeInterval?
+
+        /// Whether the highlight can be shown on it. Thumbnails appear above the
+        /// screen and set off up to 0.07 s later. What is drawn in our window as
+        /// they do, macOS may hold back, with all that follows, until they have
+        /// arrived 0.6 s later: the highlight hangs at the top, then jumps
+        /// (measured on 27.3.1). So it comes just after that.
+        func isPast(_ now: CFTimeInterval) -> Bool {
+            setOffAt.map { now - $0 >= 0.05 } ?? (now - time > 0.25)
+        }
+    }
+    private var starts: [CGWindowID: Start] = [:]
     /// The thumbnails can be seen since Mission Control opened.
     private var isUncovered = false
     private var isShown = false
@@ -98,6 +114,7 @@ final class ThumbnailFollower: @unchecked Sendable {
         for label in labels.values { label.layer.isHidden = true }
         (isUncovered, isShown) = (false, false)
         thumbnails = [:]
+        starts = [:]
         fronts = [:]
         labels = [:]
         covered = []
@@ -169,6 +186,11 @@ final class ThumbnailFollower: @unchecked Sendable {
             guard isOn, self.owner == owner else { return false }
             passedOver = inFull ? Set(others) : passedOver.union(others)
             (thumbnails, fronts) = (found, foundFronts)
+            for (id, thumbnail) in found {
+                var start = starts[id] ?? Start(frame: thumbnail.frame, time: now)
+                if start.setOffAt == nil, thumbnail.frame.origin != start.frame.origin { start.setOffAt = now }
+                starts[id] = start
+            }
             covered.removeAll { cover, until in
                 let isDone = Self.hasShrunk(in: cover.area, fronts: foundFronts.values, thumbnails: found.values)
                 if isDone { cover.onShrunk() }
@@ -251,8 +273,9 @@ final class ThumbnailFollower: @unchecked Sendable {
     /// front of its thumbnail. (The last points it shrinks by take it 0.3 s: not
     /// worth waiting.)
     private func canShow() -> Bool {
-        guard covered.isEmpty, !labels.isEmpty, labels.keys.allSatisfy({ thumbnails[$0] != nil }) else { return false }
-        return CACurrentMediaTime() - startedAt > 1 || !homes.contains { Self.isShrinking(in: $0, fronts: fronts.values, thumbnails: thumbnails.values) }
+        let now = CACurrentMediaTime()
+        guard covered.isEmpty, !labels.isEmpty, labels.keys.allSatisfy({ thumbnails[$0] != nil && starts[$0]?.isPast(now) == true }) else { return false }
+        return now - startedAt > 1 || !homes.contains { Self.isShrinking(in: $0, fronts: fronts.values, thumbnails: thumbnails.values) }
     }
 
     /// Whether a Space of this display is still clearly larger than its thumbnail.

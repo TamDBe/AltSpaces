@@ -210,7 +210,7 @@ final class MissionControlLabel {
     /// Runs all the time on macOS 27, so it asks one thing only: WindowManager
     /// has no accessibility elements at all while Mission Control is closed.
     private func lookForSpacesBar() {
-        guard !isOpen else { return }
+        guard !isOpen, !awaitsGone else { return }
         if watchedRoot == nil { watchedRoot = MissionControlTree.root }
         guard let root = watchedRoot else { return }
         guard let count = MissionControlTree.childCount(of: root) else { watchedRoot = nil; return }
@@ -234,6 +234,35 @@ final class MissionControlLabel {
     /// The shortcut opened Mission Control (macOS 27), so the bar is about to
     /// expand: a highlight on its titles would only show for a moment.
     private var expectsThumbnails = false
+
+    /// macOS 27: when something was last done that closes Mission Control.
+    private(set) var vanishedAt: CFTimeInterval = 0
+    /// It is closing, by something we saw being done. (Other ways only show once
+    /// the bar is gone.)
+    var isClosing: Bool { isOpen && CACurrentMediaTime() - vanishedAt < 0.6 }
+    /// Taken as closed, though it is still there for a moment.
+    private var awaitsGone = false
+    /// WindowManager has no elements at all once Mission Control is closed.
+    var isGone: Bool { (watchedRoot ?? MissionControlTree.root).flatMap(MissionControlTree.childCount) == 0 }
+
+    /// macOS 27: takes Mission Control, which is closing, as closed, and goes on
+    /// once it is gone.
+    func whenGone(_ body: @escaping () -> Void) {
+        if isOpen { setOpen(false) }
+        awaitsGone = true
+        waitUntilGone(until: CACurrentMediaTime() + 0.5, body)
+    }
+
+    private func waitUntilGone(until end: CFTimeInterval, _ body: @escaping () -> Void) {
+        guard !isGone, CACurrentMediaTime() < end else {
+            awaitsGone = false
+            body()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+            MainActor.assumeIsolated { self?.waitUntilGone(until: end, body) }
+        }
+    }
 
     /// When the Spaces bar was last seen, and last looked for (macOS 27).
     private var barSeen: CFTimeInterval = 0
@@ -1022,6 +1051,7 @@ final class MissionControlLabel {
     private func vanish(_ reason: String) {
         guard let follower, isOpen, !isDragging else { return }
         Self.log.notice("closing (\(reason, privacy: .public))")
+        vanishedAt = CACurrentMediaTime()
         unnameHomes()
         follower.isHighlighting = false
         let generation = self.generation

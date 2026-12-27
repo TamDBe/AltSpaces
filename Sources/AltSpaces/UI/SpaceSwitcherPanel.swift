@@ -97,12 +97,15 @@ final class SpaceSwitcherController {
         }
         switch id {
         case 1, 2:
-            if open {
+            let step = id == 1 ? 1 : -1
+            if open, MissionControlTree.isInWindowManager {
+                pressedWhileOpen(step: step)
+            } else if open {
                 startSessionIfNeeded()
                 armed = true
-                bar?.stepHighlight(id == 1 ? 1 : -1)
+                bar?.stepHighlight(step)
             } else {
-                openMissionControl(step: id == 1 ? 1 : -1)
+                openMissionControl(step: step)
             }
         case 10: armed = true; bar?.stepHighlight(-1)
         case 11: armed = true; bar?.stepHighlight(1)
@@ -111,18 +114,85 @@ final class SpaceSwitcherController {
         }
     }
 
+    /// macOS 27: Mission Control is open, as far as we know.
+    private func pressedWhileOpen(step: Int) {
+        guard let bar else { return }
+        guard !bar.isClosing else { openMissionControl(step: step, isClosing: true); return }
+        startSessionIfNeeded()
+        armed = true
+        if bar.isExpanded || bar.hasHighlight {
+            bar.stepHighlight(step)
+        } else { // opened some other way, it only shows titles
+            stepsDue = step
+            stepWhenShown(since: CACurrentMediaTime())
+        }
+        if !bar.isExpanded, touchesSince == 0 { expandBar(attempt: 0) }
+        openIfGone(step: step, pressed: CACurrentMediaTime())
+    }
+
+    /// Closing, Mission Control looks open for another 0.13 s. If it is gone right
+    /// after the press, and not by what was done since, the press was to open it.
+    private func openIfGone(step: Int, pressed: CFTimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let bar = self.bar, bar.vanishedAt < pressed, CACurrentMediaTime() - pressed < 0.2,
+                      bar.isOpen || self.pollTimer == nil else { return } // or it is being opened already
+                guard !bar.isOpen || bar.isGone else { self.openIfGone(step: step, pressed: pressed); return }
+                self.openMissionControl(step: step, isClosing: true)
+            }
+        }
+    }
+
     /// `step`: which way the first highlight goes. (Before macOS 27 always forward.)
-    private func openMissionControl(step: Int) {
-        willOpen()
-        Self.log.notice("shortcut: open mission control")
-        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
-        bar?.expectOpening()
+    /// `isClosing`: it is still open, but closing (macOS 27).
+    private func openMissionControl(step: Int, isClosing: Bool = false) {
+        let open = { [weak self] in
+            guard let self else { return }
+            self.willOpen()
+            Self.log.notice("shortcut: open mission control\(isClosing ? " again" : "", privacy: .public)")
+            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
+            self.bar?.expectOpening()
+            self.requests += 1
+            if MissionControlTree.isInWindowManager { self.askAgain(for: self.requests, tries: 2) }
+        }
+        if isClosing {
+            bar?.whenGone { [weak self] in
+                open()
+                self?.showHighlight()
+            }
+        } else {
+            open()
+        }
         startSessionIfNeeded()
         armed = true // a single tap goes to the next Space, as ⌘Tab does
         // The shortcut needs ⌥ down. A quick tap may have let go of it while
         // Mission Control was being asked to open: have poll() notice that.
         modifierHeld = true
         if MissionControlTree.isInWindowManager { stepsDue = step }
+        if !isClosing { showHighlight() }
+    }
+
+    /// Counts the times Mission Control was asked to open.
+    private var requests = 0
+
+    /// macOS 27 now and then drops the request, as while it slides to another
+    /// Space (seen on 27.3.1). Otherwise Mission Control is there within 0.6 s,
+    /// mostly 0.1 s; asked twice, it would close again.
+    private func askAgain(for request: Int, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, tries > 0, self.requests == request, self.pollTimer != nil,
+                      let bar = self.bar, !bar.isOpen, bar.isGone else { return }
+                Self.log.notice("shortcut: mission control didn't open, asking again")
+                NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
+                bar.expectOpening()
+                self.askAgain(for: request, tries: tries - 1)
+            }
+        }
+    }
+
+    /// Mission Control was asked to open: expands its bar and highlights a Space.
+    private func showHighlight() {
         expandBar(attempt: 0)
         stepWhenShown(since: CACurrentMediaTime())
     }
@@ -133,7 +203,13 @@ final class SpaceSwitcherController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.pollTimer != nil, let bar = self.bar, !bar.hasHighlight,
-                      CACurrentMediaTime() - start < 2 else { self?.switchWhenShown = false; self?.stepsDue = nil; return }
+                      CACurrentMediaTime() - start < (MissionControlTree.isInWindowManager ? 3 : 2) else {
+                    self?.switchWhenShown = false
+                    self?.stepsDue = nil
+                    // It never opened: gives ⌥+arrows and digits back.
+                    if MissionControlTree.isInWindowManager, self?.bar?.isOpen == false { self?.endSession() }
+                    return
+                }
                 guard bar.knowsCurrent else { self.stepWhenShown(since: start); return }
                 bar.stepHighlight(self.stepsDue ?? 1)
                 self.stepsDue = nil
@@ -319,8 +395,12 @@ final class SpaceSwitcherController {
     /// its windows appeared, always from 0.42 s.
     private static let barReady: CFTimeInterval = 0.34
 
+    /// The touching going on, if any. Opened again quickly, that for the last time ends.
+    private var touchesSince: CFTimeInterval = 0
+
     /// macOS 27: tells it that the pointer touched the bar, until it listens.
     private func touchBar(opened: CFTimeInterval? = nil, started: CFTimeInterval = CACurrentMediaTime()) {
+        if opened == nil { touchesSince = max(touchesSince, started) }
         let now = CACurrentMediaTime()
         let opened = opened ?? (isMissionControlOpen() ? now : nil)
         var wait = 1.0 / 60
@@ -333,9 +413,10 @@ final class SpaceSwitcherController {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.touchesSince == started else { return }
                 guard self.pollTimer != nil, self.bar?.isExpanded != true, CACurrentMediaTime() - started < 3 else {
                     self.barTouch.end()
+                    self.touchesSince = 0
                     return
                 }
                 self.touchBar(opened: opened, started: started)

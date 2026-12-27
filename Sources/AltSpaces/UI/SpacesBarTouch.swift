@@ -9,10 +9,17 @@ import AppKit
 /// event goes there by itself, so an empty one is sent, and turned into the
 /// mouse move on its way into WindowManager. Nothing but WindowManager ever sees
 /// a mouse event. (The Dock gets the empty gesture too, which does nothing.)
+///
+/// The bar only opens as the pointer comes in. Opened again before it has quite
+/// closed (0.4 s), Mission Control still has it in the bar from the last time.
+/// So every touch is two moves: out of the bar, then in. Once it is open, going
+/// out doesn't close it.
 @MainActor
 final class SpacesBarTouch {
     /// Marks our own events among the user's gestures.
-    private nonisolated static let mark: Int64 = 0x4153_4254
+    private nonisolated static let markOut: Int64 = 0x4153_4254, markIn: Int64 = 0x4153_4255
+    /// From the bar to well below it.
+    private nonisolated static let wayOut: CGFloat = 400
     private nonisolated static let gesture: UInt32 = 30 // kCGSEventDockControl
     private nonisolated static let connection = CGEventField(rawValue: 85)!
 
@@ -24,10 +31,13 @@ final class SpacesBarTouch {
     /// WindowManager can't be reached. Call `end` when done.
     func touch(at point: CGPoint) -> Bool {
         self.point = point
-        guard listen(), let event = CGEvent(source: nil), let type = CGEventType(rawValue: Self.gesture) else { return false }
-        event.type = type
-        event.setIntegerValueField(.eventSourceUserData, value: Self.mark)
-        event.post(tap: .cgSessionEventTap)
+        guard listen(), let type = CGEventType(rawValue: Self.gesture) else { return false }
+        for mark in [Self.markOut, Self.markIn] {
+            guard let event = CGEvent(source: nil) else { return false }
+            event.type = type
+            event.setIntegerValueField(.eventSourceUserData, value: mark)
+            event.post(tap: .cgSessionEventTap)
+        }
         return true
     }
 
@@ -45,9 +55,11 @@ final class SpacesBarTouch {
         guard let process = MissionControlTree.owner?.processIdentifier, let tap = CGEvent.tapCreateForPid(
             pid: process, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: 1 << CGEventMask(Self.gesture),
             callback: { _, _, event, refcon in
-                if let refcon, event.getIntegerValueField(.eventSourceUserData) == SpacesBarTouch.mark {
+                let mark = event.getIntegerValueField(.eventSourceUserData)
+                if let refcon, mark == SpacesBarTouch.markOut || mark == SpacesBarTouch.markIn {
                     let me = Unmanaged<SpacesBarTouch>.fromOpaque(refcon).takeUnretainedValue()
-                    let point = MainActor.assumeIsolated { me.point }
+                    var point = MainActor.assumeIsolated { me.point }
+                    if mark == SpacesBarTouch.markOut { point.y += SpacesBarTouch.wayOut }
                     if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
                         move.setIntegerValueField(SpacesBarTouch.connection, value: event.getIntegerValueField(SpacesBarTouch.connection))
                         return Unmanaged.passRetained(move)

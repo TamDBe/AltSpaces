@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import os
 
 /// Knows Mission Control's thumbnails on macOS 27, and puts the highlight around
 /// one of them.
@@ -7,8 +8,11 @@ import QuartzCore
 /// There every thumbnail is a window of WindowManager, and the window server
 /// tells where it is at any moment. (The names are part of the thumbnails, see
 /// ThumbnailNames.) What we draw over a moving thumbnail trails it by a frame or
-/// two, so the highlight only shows while they stand still.
+/// two, so the highlight waits until they have come to rest after opening. From
+/// then on it stays until Mission Control closes, and goes along if they move.
 final class ThumbnailFollower: @unchecked Sendable {
+    private static let log = Logger(subsystem: "app.altspaces.AltSpaces", category: "missioncontrol")
+
     struct Thumbnail: Equatable {
         let id: CGWindowID
         /// Global, origin at the top left. Its middle is exact, its edges are rounded outward.
@@ -47,8 +51,18 @@ final class ThumbnailFollower: @unchecked Sendable {
     private var labels: [CGWindowID: Label] = [:]
     /// Displays whose fullscreen Space has yet to shrink, and until when at most.
     private var covered: [(cover: Cover, until: CFTimeInterval)] = []
-    /// When something last moved, came or went.
+    /// The displays whose Space shrinks as Mission Control opens, and when it opened.
+    private var homes: [CGRect] = []
+    private var startedAt: CFTimeInterval = 0
+    /// When a thumbnail last moved, came or went.
     private var movedAt: CFTimeInterval = 0
+    /// The thumbnails have come to rest since Mission Control opened.
+    private var hasSettled = false
+    private var isShown = false
+    /// How far each thumbnail will have moved on by the time a frame shows it,
+    /// and when they were last looked at.
+    private var leads: [CGWindowID: CGVector] = [:]
+    private var lookedAt: CFTimeInterval = 0
     private var owner: pid_t = 0
     /// Counts runs, so a look planned in an earlier one is dropped.
     private var run = 0
@@ -70,7 +84,8 @@ final class ThumbnailFollower: @unchecked Sendable {
             forget()
             self.owner = owner
             self.covered = covered.map { ($0, now + 0.8) }
-            (isOn, movedAt, awakeUntil) = (true, now, now + 0.5)
+            homes = covered.map(\.area)
+            (isOn, startedAt, movedAt, awakeUntil) = (true, now, now, now + 0.5)
             self.run += 1
             return self.run
         }
@@ -90,6 +105,7 @@ final class ThumbnailFollower: @unchecked Sendable {
 
     private func forget() {
         for label in labels.values { label.layer.isHidden = true }
+        (hasSettled, isShown) = (false, false)
         thumbnails = [:]
         fronts = [:]
         labels = [:]
@@ -131,7 +147,7 @@ final class ThumbnailFollower: @unchecked Sendable {
         guard !isExtra else { return }
         let pause = lock.withLock { () -> Double in
             if !covered.isEmpty { return 0.008 }
-            if hasHighlight { return 0.016 }
+            if hasHighlight { return CACurrentMediaTime() - movedAt < 0.1 ? 0.008 : 0.016 }
             return CACurrentMediaTime() < awakeUntil ? 0.03 : 0.06
         }
         queue.asyncAfter(deadline: .now() + pause) { [self] in look(run) }
@@ -161,7 +177,13 @@ final class ThumbnailFollower: @unchecked Sendable {
         let changed = lock.withLock { () -> Bool in
             guard isOn, self.owner == owner else { return false }
             passedOver = inFull ? Set(others) : passedOver.union(others)
-            if found != before || foundFronts != beforeFronts { movedAt = now }
+            if found != before { movedAt = now }
+            let frames = min(Self.lead / max(now - lookedAt, 0.004), 2)
+            leads = found.compactMapValues { new in
+                guard let old = before[new.id]?.frame, old.origin != new.frame.origin else { return nil }
+                return CGVector(dx: (new.frame.midX - old.midX) * frames, dy: (new.frame.midY - old.midY) * frames)
+            }
+            lookedAt = now
             (thumbnails, fronts) = (found, foundFronts)
             covered.removeAll { cover, until in
                 let isDone = Self.hasShrunk(in: cover.area, fronts: foundFronts.values, thumbnails: found.values)
@@ -221,22 +243,47 @@ final class ThumbnailFollower: @unchecked Sendable {
 
     // MARK: Drawing (with the lock held)
 
+    /// From looking to the frame that shows it, about.
+    private static let lead: CFTimeInterval = 0.008
+
     private func draw() {
-        let now = CACurrentMediaTime()
-        let isStill = hasHighlight && now - movedAt > 0.05 && covered.isEmpty && !thumbnails.values.contains(where: \.isLifted)
+        if !hasSettled, hasHighlight { hasSettled = isAtRest() }
+        let shows = hasHighlight && hasSettled
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (id, label) in labels {
-            let middle = thumbnails[id].map { CGPoint(x: $0.picture.midX - label.area.minX, y: $0.picture.midY - label.area.minY) }
-            if isStill, let middle, abs(middle.x - label.place.x) < 2, abs(middle.y - label.place.y) < 2 {
-                label.layer.position = middle
-                label.layer.isHidden = false
-            } else {
-                label.layer.isHidden = true
+            // A thumbnail that is gone may be back as another window any moment.
+            if shows, let picture = thumbnails[id]?.picture {
+                let lead = leads[id] ?? .zero
+                label.layer.position = CGPoint(x: picture.midX - label.area.minX + lead.dx, y: picture.midY - label.area.minY + lead.dy)
             }
+            label.layer.isHidden = !shows
         }
         CATransaction.commit()
         CATransaction.flush()
+        if shows != isShown {
+            isShown = shows
+            Self.log.notice("highlight \(shows ? "shown" : "hidden", privacy: .public)")
+        }
+    }
+
+    /// All thumbnails are where they will stay. They may stop for a moment on
+    /// the way there.
+    private func isAtRest() -> Bool {
+        let now = CACurrentMediaTime()
+        guard now - movedAt > 0.05, covered.isEmpty, !labels.isEmpty else { return false }
+        let areInPlace = labels.allSatisfy { id, label in
+            guard let picture = thumbnails[id]?.picture else { return false }
+            return abs(picture.midX - label.area.minX - label.place.x) < 2 && abs(picture.midY - label.area.minY - label.place.y) < 2
+        }
+        // The last points a fullscreen Space shrinks by take it 0.3 s: not worth waiting.
+        return areInPlace && (now - startedAt > 1 || !homes.contains { Self.isShrinking(in: $0, fronts: fronts.values, thumbnails: thumbnails.values) })
+    }
+
+    /// Whether a Space of this display is still clearly larger than its thumbnail.
+    static func isShrinking(in area: CGRect, fronts: some Sequence<CGRect>, thumbnails: some Sequence<Thumbnail>) -> Bool {
+        guard let width = thumbnails.first(where: { area.intersects($0.frame) })?.picture.width else { return false }
+        return fronts.contains { area.intersects($0) && $0.width < area.width - 1 && $0.width > width + 8 }
     }
 }
 

@@ -80,4 +80,16 @@ final class ThumbnailFollowerTests: XCTestCase {
         XCTAssertFalse(hasShrunk(200, x: -900), "on another display")
         XCTAssertFalse(ThumbnailFollower.hasShrunk(in: area, fronts: [CGRect(x: 0, y: 0, width: 160, height: 90)], thumbnails: []))
     }
+
+    /// The highlight waits for that Space, but not for its last few points.
+    func testAFullscreenSpaceStillShrinking() {
+        let area = CGRect(x: 0, y: 0, width: 1728, height: 1117), thumbnail = window(10, x: 865) // its picture is 140 wide
+        func isShrinking(_ widths: CGFloat...) -> Bool {
+            ThumbnailFollower.isShrinking(in: area, fronts: widths.map { CGRect(x: 865 - $0 / 2, y: 45, width: $0, height: $0 * 0.65) }, thumbnails: [thumbnail])
+        }
+        XCTAssertTrue(isShrinking(900))
+        XCTAssertTrue(isShrinking(1728, 190))
+        XCTAssertFalse(isShrinking(1728, 142))
+        XCTAssertFalse(isShrinking(1728), "the wallpaper behind")
+    }
 }

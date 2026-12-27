@@ -13,8 +13,8 @@ import os
 /// Mission Control always shows the window overview too; macOS has no way to
 /// open the Spaces bar on its own. The bar normally expands only when the
 /// pointer touches it, so AltSpaces tells the Dock (and only the Dock) that
-/// it did; the real pointer doesn't move. macOS 27 only believes the whole
-/// system's pointer, so there it is reported in the bar and at once back.
+/// it did (on macOS 27 WindowManager, see SpacesBarTouch); the real pointer
+/// doesn't move.
 ///
 /// The shortcut is a Carbon hot key: no Input Monitoring needed.
 @MainActor
@@ -89,6 +89,12 @@ final class SpaceSwitcherController {
 
     private func hotKey(_ id: UInt32) {
         let open = isMissionControlOpen()
+        pointerRest = CGEvent(source: nil)?.location
+        // Pressed again before there is a highlight to move.
+        if let due = stepsDue, [1, 2, 10, 11].contains(id) {
+            stepsDue = due + ([1, 11].contains(id) ? 1 : -1)
+            return
+        }
         switch id {
         case 1, 2:
             if open {
@@ -115,6 +121,7 @@ final class SpaceSwitcherController {
         // The shortcut needs ⌥ down. A quick tap may have let go of it while
         // Mission Control was being asked to open: have poll() notice that.
         modifierHeld = true
+        if MissionControlTree.isInWindowManager { stepsDue = 1 }
         expandBar(attempt: 0)
         stepWhenShown(since: CACurrentMediaTime())
     }
@@ -125,9 +132,10 @@ final class SpaceSwitcherController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.pollTimer != nil, let bar = self.bar, !bar.hasHighlight,
-                      CACurrentMediaTime() - start < 2 else { self?.switchWhenShown = false; return }
+                      CACurrentMediaTime() - start < 2 else { self?.switchWhenShown = false; self?.stepsDue = nil; return }
                 guard bar.knowsCurrent else { self.stepWhenShown(since: start); return }
-                bar.stepHighlight(1)
+                bar.stepHighlight(self.stepsDue ?? 1)
+                self.stepsDue = nil
                 if self.switchWhenShown {
                     self.switchWhenShown = false
                     bar.activateHighlight { [weak self] space in self?.switchTo(space) }
@@ -145,6 +153,11 @@ final class SpaceSwitcherController {
     private var lastPointer: CGPoint?
     /// ⌥ was let go before the first highlight showed: switch once it does.
     private var switchWhenShown = false
+    /// How far that highlight goes, once it shows. (macOS 27)
+    private var stepsDue: Int?
+    /// Where the pointer was at the last key press. On macOS 27 a hand resting on
+    /// the mouse doesn't take the highlight back from the keys.
+    private var pointerRest: CGPoint?
 
     /// ⌥+arrows and ⌥+1–9 are hot keys while the session lasts (they don't
     /// reach other apps). The modifier and the pointer are polled at 60 Hz:
@@ -205,7 +218,10 @@ final class SpaceSwitcherController {
     }
 
     private func removeClickTap() {
-        if let clickTap { CGEvent.tapEnable(tap: clickTap, enable: false) }
+        if let clickTap {
+            CGEvent.tapEnable(tap: clickTap, enable: false)
+            if MissionControlTree.isInWindowManager { CFMachPortInvalidate(clickTap) } // or it lingers, turned off
+        }
         if let clickSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), clickSource, .commonModes) }
         clickTap = nil
         clickSource = nil
@@ -243,7 +259,10 @@ final class SpaceSwitcherController {
         if modifierHeld && !held { modifierReleased() }
         modifierHeld = held
         // Hover: only when the pointer really moves.
-        guard !isNudging, let point = CGEvent(source: nil)?.location else { return }
+        guard let point = CGEvent(source: nil)?.location else { return }
+        if MissionControlTree.isInWindowManager, let rest = pointerRest {
+            if hypot(point.x - rest.x, point.y - rest.y) > 6 { pointerRest = nil } else { lastPointer = point; return }
+        }
         if let last = lastPointer, hypot(point.x - last.x, point.y - last.y) > 1 {
             if bar?.hover(at: point) == true, held, !sessionRefs.isEmpty { armed = true }
         }
@@ -269,14 +288,16 @@ final class SpaceSwitcherController {
         removeClickTap()
         armed = false
         switchWhenShown = false
+        stepsDue = nil
+        pointerRest = nil
         modifierHeld = false
     }
 
     /// Makes the Spaces bar show the desktop thumbnails, as it does when the
     /// pointer touches it: tells the Dock alone that the pointer moved there.
-    /// The real pointer stays where it is. (For macOS 27 see nudgeBar.)
+    /// The real pointer stays where it is. (For macOS 27 see touchBar.)
     private func expandBar(attempt: Int) {
-        guard !MissionControlTree.isInWindowManager else { nudgeBar(); return }
+        guard !MissionControlTree.isInWindowManager else { touchBar(); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.25 : 0.12)) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.pollTimer != nil, self.bar?.isExpanded != true else { return }
@@ -291,63 +312,35 @@ final class SpaceSwitcherController {
         }
     }
 
-    /// How long after Mission Control opened (macOS 27) the bar expands when the
-    /// pointer comes: not while it still opens. Measured on 27.3.1: never up to
-    /// 0.38 s after its windows appeared, always from 0.42 s.
-    private static let barReady: CFTimeInterval = 0.45
+    private let barTouch = SpacesBarTouch()
+    /// How long after Mission Control opened (macOS 27) the bar may first expand:
+    /// not while it still opens. Measured on 27.3.1: never up to 0.38 s after
+    /// its windows appeared, always from 0.42 s.
+    private static let barReady: CFTimeInterval = 0.36
 
-    /// macOS 27: tells it that the pointer touched the bar, once it listens. A
-    /// second time only if that came to nothing.
-    private func nudgeBar(opened: CFTimeInterval? = nil, nudges: Int = 0, started: CFTimeInterval = CACurrentMediaTime()) {
+    /// macOS 27: tells it that the pointer touched the bar, until it listens.
+    private func touchBar(opened: CFTimeInterval? = nil, started: CFTimeInterval = CACurrentMediaTime()) {
         let now = CACurrentMediaTime()
         let opened = opened ?? (isMissionControlOpen() ? now : nil)
-        var wait = 1.0 / 60, nudges = nudges
+        var wait = 1.0 / 60
         if let opened {
-            let due = opened + Self.barReady + Double(nudges) * 0.3 - now
-            if due > 0 {
-                wait = due
-            } else {
-                guard bar?.isExpanded != true, nudges < 2 else { return }
-                if let point = barCenter(), touchBar(at: point) { nudges += 1 } else { wait = 0.1 }
+            wait = opened + Self.barReady - now
+            if wait <= 0 {
+                wait = 0.05
+                if let point = barCenter(), !barTouch.touch(at: point) { Self.log.error("can't reach the Spaces bar") }
             }
         }
-        guard now - started < 3 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.pollTimer != nil, self.bar?.isExpanded != true else { return }
-                self.nudgeBar(opened: opened, nudges: nudges, started: started)
+                guard let self else { return }
+                guard self.pollTimer != nil, self.bar?.isExpanded != true, CACurrentMediaTime() - started < 3 else {
+                    self.barTouch.end()
+                    return
+                }
+                self.touchBar(opened: opened, started: started)
             }
         }
     }
-
-    /// Reports the pointer in the bar and right back where it is. Events sent to
-    /// WindowManager alone do nothing, so the system does take it to be there for
-    /// up to 3 ms, which may be just when a frame is drawn: the pointer is hidden
-    /// a frame before, until a frame after.
-    private func touchBar(at point: CGPoint) -> Bool {
-        guard !isNudging, !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return false }
-        isNudging = true
-        let isHidden = SkyLight.hidePointer()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
-            if !CGEventSource.buttonState(.combinedSessionState, button: .left), let before = CGEvent(source: nil)?.location {
-                for place in [point, before] {
-                    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: place,
-                            mouseButton: .left)?.post(tap: .cghidEventTap)
-                }
-                Self.log.notice("nudged the bar to expand it")
-            }
-            // Whatever else happens. (Should AltSpaces quit, macOS shows it.)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
-                MainActor.assumeIsolated {
-                    if isHidden { SkyLight.showPointer() }
-                    self?.lastPointer = nil // not a move of the user's
-                    self?.isNudging = false
-                }
-            }
-        }
-        return true
-    }
-    private var isNudging = false
 
     /// Middle of Mission Control's Spaces bar, in global (top-left) coordinates.
     private func barCenter() -> CGPoint? {

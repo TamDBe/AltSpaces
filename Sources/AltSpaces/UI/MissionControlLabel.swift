@@ -222,12 +222,18 @@ final class MissionControlLabel {
     /// The shortcut is opening Mission Control: look closely, to have the names
     /// up at once. (Before macOS 27 the Dock tells.)
     func expectOpening(until end: CFTimeInterval = CACurrentMediaTime() + 1.5) {
-        guard MissionControlTree.isInWindowManager, !isOpen, CACurrentMediaTime() < end else { return }
+        guard MissionControlTree.isInWindowManager, !isOpen else { return }
+        expectsThumbnails = CACurrentMediaTime() < end
+        guard expectsThumbnails else { return }
         if hasSpacesBar() { setOpen(true); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
             MainActor.assumeIsolated { self?.expectOpening(until: end) }
         }
     }
+
+    /// The shortcut opened Mission Control (macOS 27), so the bar is about to
+    /// expand: a highlight on its titles would only show for a moment.
+    private var expectsThumbnails = false
 
     /// When the Spaces bar was last seen, and last looked for (macOS 27).
     private var barSeen: CFTimeInterval = 0
@@ -521,6 +527,7 @@ final class MissionControlLabel {
             bar.fullscreenHome = fullscreen[bar.display]
             bar.overlay.opensAtOnce = bar.fullscreenHome != nil
             bar.overlay.openingSince = since
+            bar.overlay.highlightsTitles = !expectsThumbnails
             bar.window.alphaValue = 1
             bar.orderFront()
         }
@@ -569,6 +576,7 @@ final class MissionControlLabel {
             unnameHomes()
             follower.stop()
             pairs = [:]
+            expectsThumbnails = false
         }
         highlight = nil
         bars.forEach(forget)
@@ -808,6 +816,7 @@ final class MissionControlLabel {
                 return
             }
             if moved, again, elements.count == bar.items.count { return } // next time
+            let old = bar.items
             bar.items = out
             if MissionControlTree.isInWindowManager, let end = out.map(\.rect.maxY).max() {
                 bar.reach(max(end + 60, bar.window.frame.height))
@@ -816,6 +825,7 @@ final class MissionControlLabel {
             let clicked = (lastDown ?? CGEvent(source: nil)?.location).flatMap { point in add?.insetBy(dx: -20, dy: -20).contains(point) } ?? false
             bar.overlay.newSpaceX = clicked ? add.map { $0.midX - bar.area.minX } : nil
             let start = CACurrentMediaTime()
+            if follower != nil { keepHighlight(on: bar, before: old) }
             bar.overlay.show(out)
             if moved {
                 Self.log.notice("bar \(bar.display.prefix(4), privacy: .public): \(out.map { "\($0.name)@\(Int($0.rect.minX)),\(Int($0.rect.minY)) \(Int($0.rect.width))x\(Int($0.rect.height))" }.joined(separator: "; "), privacy: .public) (drawn in \(Int((CACurrentMediaTime() - start) * 1000), privacy: .public) ms)")
@@ -1370,6 +1380,13 @@ final class MissionControlLabel {
         }
     }
 
+    /// Items came, went or changed places: the highlight stays with its own.
+    private func keepHighlight(on bar: Bar, before old: [BarItem]) {
+        guard let highlight, highlight.bar === bar, let key = old.first(where: { $0.index == highlight.index })?.key else { return }
+        let index = bar.items.first { $0.key == key }?.index
+        if index != highlight.index { self.highlight = index.map { Target(bar: bar, index: $0) } }
+    }
+
     /// The pointer moved to `point` (global, top-left): highlight the
     /// thumbnail under it, as ⌘Tab does.
     @discardableResult
@@ -1395,7 +1412,9 @@ final class MissionControlLabel {
         guard isOpen, !isDragging, let bar = highlight?.bar ?? workingBar else { return }
         let n = bar.elements.count
         guard n > 0 else { return }
-        let base = highlight?.index ?? bar.items.firstIndex { $0.isCurrent } ?? 0
+        // macOS 27 names the desktop behind a fullscreen Space as current soon after opening.
+        let home = follower == nil ? nil : bar.items.first { $0.id == bar.fullscreenHome }?.index
+        let base = highlight?.index ?? home ?? bar.items.firstIndex { $0.isCurrent } ?? 0
         highlight = Target(bar: bar, index: ((base + delta) % n + n) % n)
         Self.log.notice("highlight \(self.highlight?.index ?? -1, privacy: .public)")
     }
@@ -1446,11 +1465,13 @@ final class MissionControlLabel {
             Self.log.notice("switch: AXPress item \(index, privacy: .public) -> \(result.rawValue, privacy: .public)")
         }
         if MissionControlTree.isInWindowManager, let home = bar.fullscreenHome, let target, target != home {
-            leaveFullscreen(home, on: bar.display, for: target, until: CACurrentMediaTime() + 2, fallback: fallback)
+            leaveFullscreen(home, on: bar.display, for: target, until: CACurrentMediaTime() + 2, opening: generation, fallback: fallback)
         }
+        let generation = self.generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.isOpen else { return }
+                // (On macOS 27 not if it's open again: that is another matter.)
+                guard let self, self.isOpen, self.follower == nil || self.generation == generation else { return }
                 // macOS 27 ignores clicks we make in Mission Control.
                 if let frame, !MissionControlTree.isInWindowManager {
                     Self.log.notice("switch: press didn't close Mission Control, clicking the thumbnail")
@@ -1459,7 +1480,7 @@ final class MissionControlLabel {
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                     MainActor.assumeIsolated {
-                        guard let self, self.isOpen, let target else { return }
+                        guard let self, self.isOpen, self.follower == nil || self.generation == generation, let target else { return }
                         Self.log.notice("switch: click didn't work either, closing and using the shortcut")
                         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { fallback(target) }
@@ -1474,12 +1495,13 @@ final class MissionControlLabel {
     /// Once that has happened, switch with the shortcut. The window server names
     /// a desktop as current until then, so wait for the fullscreen Space.
     private func leaveFullscreen(_ home: SkyLight.SpaceID, on display: String, for target: SkyLight.SpaceID,
-                                 until end: CFTimeInterval, fallback: @escaping (SkyLight.SpaceID) -> Void) {
+                                 until end: CFTimeInterval, opening: Int, fallback: @escaping (SkyLight.SpaceID) -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, CACurrentMediaTime() < end else { return }
+                // Opened again: whatever is chosen there counts.
+                guard let self, CACurrentMediaTime() < end, self.generation == opening else { return }
                 guard !self.isOpen, SkyLight.currentSpace(displayUUID: display) == home else {
-                    self.leaveFullscreen(home, on: display, for: target, until: end, fallback: fallback)
+                    self.leaveFullscreen(home, on: display, for: target, until: end, opening: opening, fallback: fallback)
                     return
                 }
                 Self.log.notice("switch: back on the fullscreen Space, using the shortcut")
@@ -1800,6 +1822,8 @@ private final class SpacesBarOverlay: NSView {
     private var lifted: ItemLayer?
     private var liftedKey: Int?
     private var highlight: Int?
+    /// Whether the titles in a collapsed bar can have the highlight.
+    var highlightsTitles = true
     override var isFlipped: Bool { true }
 
     init(size: CGSize) {
@@ -2123,8 +2147,10 @@ private final class SpacesBarOverlay: NSView {
 
     func setHighlight(_ index: Int?) {
         highlight = index
-        withoutActions { for l in layers.values { l.ring.isHidden = l.item?.index != index } }
+        withoutActions { for l in layers.values { l.ring.isHidden = !(l.item.map(isHighlighted) ?? false) } }
     }
+
+    private func isHighlighted(_ item: BarItem) -> Bool { item.index == highlight && (item.isThumbnail || highlightsTitles) }
 
     // MARK: Layers
 
@@ -2147,7 +2173,7 @@ private final class SpacesBarOverlay: NSView {
             let width: CGFloat = item.isThumbnail ? 4 : 3
             l.ring.frame = l.bounds.insetBy(dx: -width, dy: -width)
             l.ring.borderWidth = width
-            l.ring.isHidden = item.index != highlight
+            l.ring.isHidden = !isHighlighted(item)
             l.label.frame = l.bounds
             let scale = window?.backingScaleFactor ?? 2
             l.label.contentsScale = scale

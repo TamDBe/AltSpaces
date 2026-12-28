@@ -61,6 +61,17 @@ final class ThumbnailFollowerTests: XCTestCase {
         XCTAssertEqual(ThumbnailPairing.pair([window(14, x: 860)], with: [item(3, x: 860)], known: [:], gone: [3]), [:])
     }
 
+    /// Near two items, or two windows near one: either could be it.
+    func testPairsOnlyWhatFitsBothWays() {
+        XCTAssertEqual(ThumbnailPairing.pair([window(10, x: 600)], with: [item(1, x: 599), item(2, x: 601)], known: [:], gone: []), [:])
+        let two = [window(10, x: 599), window(11, x: 601), window(12, x: 860)]
+        XCTAssertEqual(ThumbnailPairing.pair(two, with: [item(1, x: 600), item(3, x: 860)], known: [:], gone: []), [12: 3])
+        // What is known already is no candidate.
+        XCTAssertEqual(ThumbnailPairing.pair([window(10, x: 600), window(11, x: 860), window(12, x: 1031)],
+                                             with: [item(1, x: 599), item(2, x: 601), item(3, x: 860), item(4, x: 1200)], known: [12: 1], gone: []),
+                       [10: 2, 11: 3, 12: 1])
+    }
+
     func testBarsOfDisplaysAboveEachOther() {
         let upper = CGRect(x: 0, y: -1080, width: 1920, height: 1080), lower = CGRect(x: 0, y: 0, width: 1728, height: 1117)
         let windows = [window(1, x: 500, y: -1000), window(2, x: 500, y: -60)] // the second is sliding in

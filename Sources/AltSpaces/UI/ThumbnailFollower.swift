@@ -303,7 +303,8 @@ enum ThumbnailPairing {
     }
 
     /// Adds pairs for one bar. `known` ones stay. The rest go by their order if
-    /// there are as many windows as items, else by place, else they wait: no
+    /// there are as many windows as items, else by place if only one fits, else
+    /// they wait: no
     /// name is better than a wrong one. `gone`: items whose window is gone, so
     /// they are about to go too.
     static func pair(_ windows: [ThumbnailFollower.Thumbnail], with items: [Item], known: [CGWindowID: Int], gone: Set<Int>) -> [CGWindowID: Int] {
@@ -314,9 +315,13 @@ enum ThumbnailPairing {
         if freeWindows.count == freeItems.count {
             for (window, item) in zip(freeWindows, freeItems) { pairs[window.id] = item.key }
         } else {
+            func fits(_ window: ThumbnailFollower.Thumbnail, _ item: Item) -> Bool {
+                abs(window.picture.midX - item.rect.midX) <= 2 && abs(window.picture.midY - item.rect.midY) <= 2
+            }
             for item in freeItems {
-                let there = freeWindows.filter { abs($0.picture.midX - item.rect.midX) <= 2 && abs($0.picture.midY - item.rect.midY) <= 2 }
-                if there.count == 1 { pairs[there[0].id] = item.key }
+                let there = freeWindows.filter { fits($0, item) }
+                guard there.count == 1, freeItems.filter({ fits(there[0], $0) }).count == 1 else { continue }
+                pairs[there[0].id] = item.key
             }
         }
         return pairs

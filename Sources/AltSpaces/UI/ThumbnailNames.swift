@@ -56,6 +56,12 @@ final class ThumbnailNames {
     var name: (SpaceInfo) -> (String, SpaceStyle?) = { _ in ("", nil) }
 
     var isMissionControlOpen: () -> Bool = { false }
+    /// Whether there are names in Mission Control at all.
+    var isOn: () -> Bool = { SettingsStore.shared.showInMissionControl }
+    /// All windows, as CGWindowListCopyWindowInfo has them.
+    var listWindows: () -> [[String: Any]] = {
+        CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    }
 
     private var strips: [SkyLight.SpaceID: Strips] = [:]
     /// Ready for the next desktop, per display: making windows takes longer than
@@ -73,7 +79,6 @@ final class ThumbnailNames {
             // The desktops after it are numbered anew, with their titles.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { MainActor.assumeIsolated { self.update() } }
         }
-        readWindows()
         update()
         watchWindows()
     }
@@ -94,6 +99,7 @@ final class ThumbnailNames {
     /// Spaces, names, settings or screens may have changed.
     func update() {
         guard isStarted else { return }
+        catchUp()
         let all = spaces()
         guard !all.isEmpty else { return }
         let named = all.filter(Self.isNamed)
@@ -203,6 +209,7 @@ final class ThumbnailNames {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.isCheckDue = false
+                guard self.isOn() else { self.isUpToDate = false; return }
                 guard !self.isMissionControlOpen() else { return }
                 self.readWindows()
                 for (id, set) in self.strips where self.cut(set.layout, set.look, on: id) != set.layout {
@@ -213,12 +220,22 @@ final class ThumbnailNames {
         }
     }
 
+    /// Nobody looks at the windows while names are off.
+    private var isUpToDate = false
+
+    /// Names were turned on: they are cut by the windows there are now.
+    private func catchUp() {
+        guard isOn() else { isUpToDate = false; return }
+        if !isUpToDate { readWindows() }
+    }
+
     private func readWindows() {
+        isUpToDate = true
         // Not our labels: they are elsewhere than the list says (see
         // DesktopLabelController.away), or behind app windows in Mission Control.
-        let own = Set(NSApp.windows.filter { $0.ignoresMouseEvents && $0.windowNumber > 0 }.map { CGWindowID($0.windowNumber) })
+        let own = Set(NSApplication.shared.windows.filter { $0.ignoresMouseEvents && $0.windowNumber > 0 }.map { CGWindowID($0.windowNumber) })
         windows = [:]
-        for info in CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [] {
+        for info in listWindows() {
             guard let layer = info[kCGWindowLayer as String] as? Int, (0..<20).contains(layer),
                   info[kCGWindowAlpha as String] as? Double ?? 0 > 0.01,
                   let id = info[kCGWindowNumber as String] as? CGWindowID, !own.contains(id),
@@ -231,8 +248,9 @@ final class ThumbnailNames {
     // MARK: New desktops
 
     private func added(_ id: SkyLight.SpaceID, attempt: Int = 0) {
-        guard SettingsStore.shared.showInMissionControl else { return }
+        guard isOn() else { return }
         let began = CACurrentMediaTime()
+        catchUp()
         // First of all: Mission Control may look what's on it any moment, and
         // fades in what comes later.
         if attempt == 0, let display = SkyLight.display(ofSpace: id), let spare = spares.removeValue(forKey: display) {

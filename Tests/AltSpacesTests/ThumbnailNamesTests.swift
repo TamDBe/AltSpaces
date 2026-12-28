@@ -78,4 +78,34 @@ final class ThumbnailNamesTests: XCTestCase {
         XCTAssertTrue(settling.begin([4], on: 5), "later they are looked at anew")
         XCTAssertTrue(settling.isDue([3], on: 6))
     }
+
+    /// Windows are listed anew as names are turned on, and not at all while they are off.
+    func testLooksAtWindowsOnlyWhileNamesAreOn() async throws {
+        try XCTSkipUnless(MissionControlTree.isInWindowManager, "macOS 27 only")
+        var isOn = false, lists = 0
+        let names = ThumbnailNames()
+        names.isOn = { isOn }
+        names.listWindows = { lists += 1; return [] }
+        func check() async {
+            names.checkSoon()
+            try? await Task.sleep(for: .seconds(0.5))
+        }
+        names.start()
+        await check()
+        XCTAssertEqual(lists, 0)
+        isOn = true
+        names.update()
+        XCTAssertEqual(lists, 1, "before any name is cut")
+        names.update()
+        XCTAssertEqual(lists, 1)
+        await check()
+        XCTAssertEqual(lists, 2)
+        isOn = false
+        names.update()
+        await check()
+        XCTAssertEqual(lists, 2)
+        isOn = true
+        names.update()
+        XCTAssertEqual(lists, 3, "may have changed meanwhile")
+    }
 }

@@ -29,6 +29,16 @@ final class ThumbnailFollower: @unchecked Sendable {
         let area: CGRect
     }
 
+    /// The window server's answers; tests give their own.
+    struct Windows: Sendable {
+        /// Every window on screen.
+        var onScreen: @Sendable () -> [CGWindowID] = { ThumbnailFollower.windowsOnScreen() }
+        /// As CGWindowListCreateDescriptionFromArray has them.
+        var describe: @Sendable ([CGWindowID]) -> [[String: Any]] = { ThumbnailFollower.describe($0) }
+    }
+    private let server: Windows
+    init(windows: Windows = Windows()) { server = windows }
+
     /// Called on the main thread when thumbnails came or went.
     var onChange: @MainActor () -> Void = {}
 
@@ -86,6 +96,10 @@ final class ThumbnailFollower: @unchecked Sendable {
     /// Space until it has shrunk.
     @MainActor func start(covered: [Cover]) {
         guard let owner = MissionControlTree.owner?.processIdentifier else { return }
+        start(owner: owner, covered: covered)
+    }
+
+    @MainActor func start(owner: pid_t, covered: [Cover]) {
         let now = CACurrentMediaTime()
         let run = lock.withLock {
             forget()
@@ -150,8 +164,8 @@ final class ThumbnailFollower: @unchecked Sendable {
     /// Looks where the thumbnails are, and plans the next look: twice a frame only
     /// for a highlight or a Space that shrinks.
     private func look(_ run: Int, isExtra: Bool = false) {
-        guard lock.withLock({ isOn && self.run == run }) else { return }
-        read()
+        guard isCurrent(run) else { return }
+        read(run)
         guard !isExtra else { return }
         let pause = lock.withLock { () -> Double in
             if !covered.isEmpty { return 0.008 }
@@ -166,15 +180,17 @@ final class ThumbnailFollower: @unchecked Sendable {
     private var passedOver: Set<CGWindowID> = []
     private var describedAt: CFTimeInterval = 0
 
-    private func read() {
+    private func isCurrent(_ run: Int) -> Bool { lock.withLock { isOn && self.run == run } }
+
+    private func read(_ run: Int) {
         let now = CACurrentMediaTime()
         let (owner, before, beforeFronts, passed) = lock.withLock { (self.owner, thumbnails, fronts, passedOver) }
-        let ids = Self.windowsOnScreen(), there = Set(ids)
+        let ids = server.onScreen(), there = Set(ids)
         let inFull = now - describedAt > 0.25 || CGEventSource.buttonState(.combinedSessionState, button: .left)
         if inFull { describedAt = now }
         // What is known already takes no more than a look at its place.
         let new = ids.filter { inFull || (before[$0] == nil && beforeFronts[$0] == nil && !passed.contains($0)) }
-        var (found, foundFronts) = Self.sort(Self.describe(new).filter { ($0[kCGWindowOwnerPID as String] as? pid_t) == owner })
+        var (found, foundFronts) = Self.sort(server.describe(new).filter { ($0[kCGWindowOwnerPID as String] as? pid_t) == owner })
         let others = new.filter { found[$0] == nil && foundFronts[$0] == nil }
         if !inFull {
             for (id, old) in before where there.contains(id) {
@@ -183,7 +199,8 @@ final class ThumbnailFollower: @unchecked Sendable {
             for (id, old) in beforeFronts where there.contains(id) { foundFronts[id] = SkyLight.frame(ofWindow: id) ?? old }
         }
         let changed = lock.withLock { () -> Bool in
-            guard isOn, self.owner == owner else { return false }
+            // Stopped meanwhile, and maybe started anew: this is out of date.
+            guard isOn, self.run == run else { return false }
             passedOver = inFull ? Set(others) : passedOver.union(others)
             (thumbnails, fronts) = (found, foundFronts)
             for (id, thumbnail) in found {
@@ -199,7 +216,8 @@ final class ThumbnailFollower: @unchecked Sendable {
             draw()
             return Set(found.keys) != Set(before.keys)
         }
-        if changed { DispatchQueue.main.async { MainActor.assumeIsolated { self.onChange() } } }
+        guard changed else { return }
+        DispatchQueue.main.async { MainActor.assumeIsolated { if self.isCurrent(run) { self.onChange() } } }
     }
 
     /// Whether a Space of this display is nearly as small as a thumbnail. (The

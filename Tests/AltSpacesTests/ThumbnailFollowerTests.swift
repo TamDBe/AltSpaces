@@ -113,4 +113,46 @@ final class ThumbnailFollowerTests: XCTestCase {
         XCTAssertFalse(isShrinking(1728, 142))
         XCTAssertFalse(isShrinking(1728), "the wallpaper behind")
     }
+
+    /// Mission Control closed and opened again while the window server was asked.
+    @MainActor
+    func testAnEarlierRunsReadIsDropped() async {
+        /// The first read waits to be let go, and sees another window than the rest.
+        final class Server: @unchecked Sendable {
+            let asked = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var reads = 0
+            /// What was known as the second read began.
+            var before: [CGWindowID]?
+            weak var follower: ThumbnailFollower?
+            func waitUntilAsked() { asked.wait() }
+            func onScreen() -> [CGWindowID] {
+                let read = lock.withLock { reads += 1; return reads }
+                if read == 1 {
+                    asked.signal()
+                    goOn.wait()
+                    return [10]
+                }
+                if read == 2 { before = follower?.current.map(\.id) }
+                return [20]
+            }
+        }
+        let server = Server(), pid = getpid()
+        let follower = ThumbnailFollower(windows: .init(onScreen: { server.onScreen() }, describe: { ids in
+            ids.map { [kCGWindowOwnerPID as String: pid, kCGWindowIsOnscreen as String: true, kCGWindowNumber as String: $0, kCGWindowLayer as String: 15,
+                       kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 170, height: 130).dictionaryRepresentation] }
+        }))
+        server.follower = follower
+        var seen: [[CGWindowID]] = []
+        follower.onChange = { seen.append(follower.current.map(\.id)) }
+        follower.start(owner: pid, covered: [])
+        await Task.detached { server.waitUntilAsked() }.value
+        follower.stop()
+        follower.start(owner: pid, covered: [])
+        server.goOn.signal()
+        try? await Task.sleep(for: .seconds(0.2))
+        XCTAssertEqual(server.before, [], "nothing of the earlier run's")
+        XCTAssertEqual(seen, [[20]])
+        follower.stop()
+    }
 }

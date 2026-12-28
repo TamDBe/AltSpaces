@@ -89,15 +89,16 @@ final class MenuBarNames {
 
     /// On macOS 27 there is a copy for every display and Space, and those for a
     /// menu bar that isn't in use lie outside all screens (measured on 27.3.1).
-    /// But each belongs to a status item that knows its display.
-    static func itemDisplay(of window: NSObject) -> String? {
+    /// But each belongs to a status item that knows its display. `displays`: the
+    /// connected ones.
+    static func itemDisplay(of window: NSObject, among displays: [String] = NSScreen.screens.compactMap(Displays.uuid(of:))) -> String? {
         func ask(_ object: NSObject, _ name: String) -> NSObject? {
             let selector = NSSelectorFromString(name)
             guard object.responds(to: selector) else { return nil }
             return object.perform(selector)?.takeUnretainedValue() as? NSObject
         }
         guard let display = ask(window, "statusItem").flatMap({ ask($0, "_displayIdentifier") }) as? String,
-              NSScreen.screens.contains(where: { Displays.screen($0, is: display) }) else { return nil }
+              displays.contains(where: { $0.caseInsensitiveCompare(display) == .orderedSame }) else { return nil }
         return display
     }
 

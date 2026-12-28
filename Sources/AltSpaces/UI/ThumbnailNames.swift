@@ -126,6 +126,21 @@ final class ThumbnailNames {
         old.map(discard)
     }
 
+    /// Which windows are to be looked at again, by Space.
+    struct Settling {
+        private var due: [SkyLight.SpaceID: [CGWindowID]] = [:]
+        /// False if they are due already.
+        mutating func begin(_ windows: [CGWindowID], on space: SkyLight.SpaceID) -> Bool {
+            guard due[space] != windows else { return false }
+            due[space] = windows
+            return true
+        }
+        /// Not once others have taken their place.
+        func isDue(_ windows: [CGWindowID], on space: SkyLight.SpaceID) -> Bool { due[space] == windows }
+        mutating func end(_ windows: [CGWindowID], on space: SkyLight.SpaceID) { if due[space] == windows { due[space] = nil } }
+    }
+    private var settling = Settling()
+
     /// The window server may put new windows back on the active Space.
     private func settle(_ id: SkyLight.SpaceID) {
         func check() {
@@ -136,8 +151,15 @@ final class ThumbnailNames {
             }
         }
         check()
-        for delay in [0.1, 0.4] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { check() } }
+        guard let windows = strips[id]?.ids, settling.begin(windows, on: id) else { return }
+        for (delay, isLast) in [(0.1, false), (0.4, true)] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
+                MainActor.assumeIsolated {
+                    guard settling.isDue(windows, on: id) else { return }
+                    check()
+                    if isLast { settling.end(windows, on: id) }
+                }
+            }
         }
     }
 

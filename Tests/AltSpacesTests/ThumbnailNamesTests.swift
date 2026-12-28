@@ -62,4 +62,20 @@ final class ThumbnailNamesTests: XCTestCase {
         XCTAssertEqual(it.parts.last?.upperBound, Int(it.band.height))
         for (a, b) in zip(it.parts, it.parts.dropFirst()) { XCTAssertEqual(a.upperBound, b.lowerBound) }
     }
+
+    func testNewWindowsAreLookedAtAgainOnce() {
+        var settling = ThumbnailNames.Settling()
+        XCTAssertTrue(settling.begin([1, 2], on: 5))
+        XCTAssertFalse(settling.begin([1, 2], on: 5), "is due already")
+        XCTAssertTrue(settling.begin([3], on: 6), "each Space has its own")
+        // Others take their place.
+        XCTAssertTrue(settling.begin([4], on: 5))
+        XCTAssertFalse(settling.isDue([1, 2], on: 5))
+        settling.end([1, 2], on: 5)
+        XCTAssertTrue(settling.isDue([4], on: 5), "the first ones' end is not theirs")
+        settling.end([4], on: 5)
+        XCTAssertFalse(settling.isDue([4], on: 5))
+        XCTAssertTrue(settling.begin([4], on: 5), "later they are looked at anew")
+        XCTAssertTrue(settling.isDue([3], on: 6))
+    }
 }

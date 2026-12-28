@@ -390,6 +390,12 @@ final class SpaceSwitchHUD {
         Self.log.notice("label for space=\(id, privacy: .public) was on \(owners, privacy: .public); moved=\(moved, privacy: .public)")
     }
 
+    /// Our window on a Space.
+    func window(on id: SkyLight.SpaceID) -> CGWindowID? { labels[id].map { CGWindowID($0.window.windowNumber) } }
+
+    /// The Space went to another display: its label there is made anew.
+    func moved(_ id: SkyLight.SpaceID) { close(id) }
+
     private func close(_ id: SkyLight.SpaceID) {
         guard let label = labels.removeValue(forKey: id) else { return }
         label.fadeWork?.cancel()

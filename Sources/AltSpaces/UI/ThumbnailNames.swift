@@ -45,15 +45,21 @@ final class ThumbnailNames {
         let windows: [NSWindow]
         let layers: [CALayer]
         let ids: [CGWindowID]
+        /// Where they were made.
+        let frames: [CGRect]
+        /// In place of some that macOS had moved.
+        var isRemade = false
         init(look: Look, layout: Layout, display: String, windows: [NSWindow], layers: [CALayer]) {
             (self.look, self.layout, self.display, self.windows, self.layers) = (look, layout, display, windows, layers)
             ids = windows.map { CGWindowID($0.windowNumber) }
+            frames = windows.map(\.frame)
         }
     }
 
     var screenForDisplay: (String) -> NSScreen? = { _ in nil }
     var spaces: () -> [SpaceInfo] = { [] }
     var name: (SpaceInfo) -> (String, SpaceStyle?) = { _ in ("", nil) }
+    var displayOfSpace: (SkyLight.SpaceID) -> String? = { SkyLight.display(ofSpace: $0) }
 
     var isMissionControlOpen: () -> Bool = { false }
     /// Whether there are names in Mission Control at all.
@@ -106,6 +112,8 @@ final class ThumbnailNames {
         let live = Set(named.map(\.id))
         for id in strips.keys where !live.contains(id) { removed(id) }
         for space in named {
+            // The list may still have it where it was.
+            if let display = moving[space.id], display != space.displayUUID { continue }
             guard let screen = screenForDisplay(space.displayUUID) else { continue }
             let (name, style) = name(space)
             show(look(name: name, style: style, screen: screen, isFullscreen: space.kind == .fullscreen), on: space)
@@ -163,6 +171,12 @@ final class ThumbnailNames {
                 MainActor.assumeIsolated {
                     guard settling.isDue(windows, on: id) else { return }
                     check()
+                    // macOS may move the windows of a Space that changes display.
+                    if let set = strips[id], !set.isRemade, set.windows.map(\.frame) != set.frames {
+                        Self.log.notice("name of Space \(id) was moved by macOS: made anew")
+                        replace(set, on: id)
+                        strips[id]?.isRemade = true
+                    }
                     if isLast { settling.end(windows, on: id) }
                 }
             }
@@ -170,6 +184,42 @@ final class ThumbnailNames {
     }
 
     private func discard(_ set: Strips) { set.windows.forEach { $0.orderOut(nil); $0.close() } }
+
+    /// Our windows on a Space.
+    func windows(on id: SkyLight.SpaceID) -> [CGWindowID] { strips[id]?.ids ?? [] }
+
+    /// Spaces that went to another display, and which, until they are listed there.
+    private var moving: [SkyLight.SpaceID: String] = [:]
+
+    /// The Space went to another display: its name as it was is no use there, and
+    /// "Desktop 4" may be "Desktop 1" now. No name is better than a wrong one, so
+    /// it gets the new one as soon as the new order is known.
+    func moved(_ id: SkyLight.SpaceID) {
+        guard isStarted, let display = displayOfSpace(id) else { return }
+        let old = strips[id]?.look.screen
+        removed(id)
+        // Its app windows went along. (They are read anew once Mission Control has closed.)
+        if let old, let new = screenForDisplay(display)?.frame {
+            windows[id] = windows[id]?.map { $0.offsetBy(dx: new.minX - old.minX, dy: old.maxY - new.maxY) }
+        }
+        moving[id] = display
+        nameMoved(id, to: display, since: CACurrentMediaTime())
+    }
+
+    private func nameMoved(_ id: SkyLight.SpaceID, to display: String, since began: CFTimeInterval) {
+        guard moving[id] == display else { return } // moved on
+        let isListed = spaces().contains { $0.id == id && $0.displayUUID == display }, waited = CACurrentMediaTime() - began
+        guard isListed || waited > 0.5 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) { [weak self] in
+                MainActor.assumeIsolated { self?.nameMoved(id, to: display, since: began) }
+            }
+            return
+        }
+        moving[id] = nil
+        update()
+        CATransaction.flush()
+        Self.log.notice("Space \(id) named for its new display, listed: \(isListed), \((CACurrentMediaTime() - began) * 1000, privacy: .public) ms after it was noticed, \(SpaceMoves.sinceRelease, privacy: .public) ms after the button")
+    }
 
     private func removed(_ id: SkyLight.SpaceID) {
         guard let set = strips.removeValue(forKey: id) else { return }

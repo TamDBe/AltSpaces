@@ -42,6 +42,12 @@ final class ThumbnailFollower: @unchecked Sendable {
     /// Called on the main thread when thumbnails came or went.
     var onChange: @MainActor () -> Void = {}
 
+    /// Called on the main thread when the mouse button went down, so that a
+    /// thumbnail may be dragged, and when it was let go.
+    var onGrab: @MainActor (Bool) -> Void = { _ in }
+    private var isGrabbed = false
+    private var droppedAt: CFTimeInterval = 0
+
     /// A display showing the fullscreen Space that Mission Control was opened from.
     struct Cover {
         let area: CGRect
@@ -117,11 +123,14 @@ final class ThumbnailFollower: @unchecked Sendable {
     func uncover() { lock.withLock { covered = [] } }
 
     func stop() {
-        lock.withLock {
+        let wasGrabbed = lock.withLock {
             forget()
             isOn = false
             run += 1
+            defer { isGrabbed = false }
+            return isGrabbed
         }
+        if wasGrabbed { DispatchQueue.main.async { MainActor.assumeIsolated { self.onGrab(false) } } }
     }
 
     private func forget() {
@@ -170,6 +179,7 @@ final class ThumbnailFollower: @unchecked Sendable {
         let pause = lock.withLock { () -> Double in
             if !covered.isEmpty { return 0.008 }
             if hasHighlight { return 0.008 } // see above
+            if CACurrentMediaTime() - droppedAt < 0.5 { return 0.008 } // to tell in the log when it was drawn
             return CACurrentMediaTime() < awakeUntil ? 0.03 : 0.06
         }
         queue.asyncAfter(deadline: .now() + pause) { [self] in look(run) }
@@ -186,7 +196,8 @@ final class ThumbnailFollower: @unchecked Sendable {
         let now = CACurrentMediaTime()
         let (owner, before, beforeFronts, passed) = lock.withLock { (self.owner, thumbnails, fronts, passedOver) }
         let ids = server.onScreen(), there = Set(ids)
-        let inFull = now - describedAt > 0.25 || CGEventSource.buttonState(.combinedSessionState, button: .left)
+        let isDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
+        let inFull = now - describedAt > 0.25 || isDown
         if inFull { describedAt = now }
         // What is known already takes no more than a look at its place.
         let new = ids.filter { inFull || (before[$0] == nil && beforeFronts[$0] == nil && !passed.contains($0)) }
@@ -216,7 +227,19 @@ final class ThumbnailFollower: @unchecked Sendable {
             draw()
             return Set(found.keys) != Set(before.keys)
         }
+        let grab = lock.withLock { () -> Bool? in
+            guard isOn, self.run == run else { return nil }
+            let isNow = isDown || found.values.contains(where: \.isLifted)
+            guard isNow != isGrabbed else { return nil }
+            isGrabbed = isNow
+            if !isNow { droppedAt = now }
+            return isNow
+        }
+        if let grab { DispatchQueue.main.async { MainActor.assumeIsolated { self.onGrab(grab) } } }
         guard changed else { return }
+        if now - lock.withLock({ droppedAt }) < 1 {
+            Self.log.notice("thumbnails now \(found.count), \(SpaceMoves.sinceRelease, privacy: .public) ms after the button")
+        }
         DispatchQueue.main.async { MainActor.assumeIsolated { if self.isCurrent(run) { self.onChange() } } }
     }
 

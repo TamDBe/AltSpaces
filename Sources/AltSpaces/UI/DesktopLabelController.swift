@@ -167,6 +167,12 @@ final class DesktopLabelController {
         }
     }
 
+    /// Our window on a Space.
+    func window(on id: SkyLight.SpaceID) -> CGWindowID? { overlays[id].map { CGWindowID($0.window.windowNumber) } }
+
+    /// The Space went to another display: its label there is made anew.
+    func moved(_ id: SkyLight.SpaceID) { overlays.removeValue(forKey: id)?.window.close() }
+
     var slidingLabels: [MissionControlSlide.Label] {
         overlays.compactMap { id, overlay in
             guard let view = overlay.window.contentView?.subviews.first else { return nil }

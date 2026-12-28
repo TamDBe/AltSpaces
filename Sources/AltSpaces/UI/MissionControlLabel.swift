@@ -44,6 +44,8 @@ final class MissionControlLabel {
     var didNotOpen: () -> Void = {}
     /// Called when Spaces were added or removed while Mission Control is open.
     var spacesChanged: () -> Void = {}
+    /// macOS 27: a thumbnail may be dragged from now on (true), or was let go.
+    var thumbnailGrabbed: (Bool) -> Void = { _ in }
     /// Called when Mission Control closes.
     var didClose: () -> Void = {}
 
@@ -51,6 +53,7 @@ final class MissionControlLabel {
         attach()
         if !Accessibility.isTrusted { attachOnceAllowed() }
         follower?.onChange = { [weak self] in self?.thumbnailsChanged() }
+        follower?.onGrab = { [weak self] in self?.thumbnailGrabbed($0) }
         if follower != nil {
             warmUp()
             screenObserver = NotificationCenter.default.addObserver(

@@ -13,6 +13,7 @@ final class AppState: ObservableObject {
     let missionControlSlide = MissionControlSlide()
     /// The names in Mission Control's thumbnails on macOS 27.
     let thumbnailNames = ThumbnailNames()
+    private let spaceMoves = SpaceMoves()
     private let menuBarNames: MenuBarNames
     private let menuBarRightClick = MenuBarRightClick()
     private let menuBarToolTip = MenuBarToolTip()
@@ -65,6 +66,13 @@ final class AppState: ObservableObject {
             self.desktopLabels.update(spaces: spaces, current: current, store: self.store)
             self.flashCoordinator.spacesDidChange(spaces)
         }
+        missionControlLabel.thumbnailGrabbed = { [weak self] isGrabbed in
+            guard let self else { return }
+            guard isGrabbed else { self.spaceMoves.end(); return }
+            guard !self.provisioner.isRunning else { return }
+            self.spaceMoves.begin(self.labelWindows())
+        }
+        spaceMoves.onMove = { [weak self] in self?.spaceMoved($0) }
         missionControlLabel.didNotOpen = { [weak self] in self?.flashCoordinator.willNotRevealDesktops() }
         missionControlLabel.start()
         menuBarRightClick.start()
@@ -241,6 +249,28 @@ final class AppState: ObservableObject {
     func refresh() {
         monitor.refresh()
         accessibilityTrusted = Accessibility.isTrusted
+    }
+
+    /// Our windows on every Space.
+    private func labelWindows() -> [SkyLight.SpaceID: [CGWindowID]] {
+        Dictionary(uniqueKeysWithValues: monitor.snapshot().spaces.map { space in
+            (space.id, thumbnailNames.windows(on: space.id) + [desktopLabels.window(on: space.id), switchHUD.window(on: space.id)].compactMap { $0 })
+        })
+    }
+
+    /// macOS 27: a Space was dropped on another display in Mission Control.
+    private func spaceMoved(_ id: SkyLight.SpaceID) {
+        desktopLabels.moved(id)
+        switchHUD.moved(id)
+        thumbnailNames.moved(id)
+        // The large labels are not in the thumbnails: they can wait until it has landed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.missionControlLabel.spacesChanged()
+                self.spaceMoves.setLabels(self.labelWindows())
+            }
+        }
     }
 
     private func updateDesktopLabels() {

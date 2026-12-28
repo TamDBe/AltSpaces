@@ -38,7 +38,7 @@ final class ThumbnailNames {
     }
 
     /// A Space's windows.
-    private final class Strips {
+    @MainActor private final class Strips {
         var look: Look
         var layout: Layout
         let display: String

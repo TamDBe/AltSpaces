@@ -155,4 +155,46 @@ final class ThumbnailFollowerTests: XCTestCase {
         XCTAssertEqual(seen, [[20]])
         follower.stop()
     }
+
+    /// Looks go on many times a second, but only a change is drawn.
+    @MainActor
+    func testDrawsOnlyWhatChanged() async {
+        final class Layer: CALayer {
+            nonisolated(unsafe) var changes = 0
+            override var position: CGPoint { didSet { changes += 1 } }
+            override var isHidden: Bool { didSet { changes += 1 } }
+        }
+        final class Server: @unchecked Sendable {
+            private let lock = NSLock()
+            private var looks = 0
+            var count: Int { lock.withLock { looks } }
+            func onScreen() -> [CGWindowID] { lock.withLock { looks += 1; return [900_000_001] } }
+        }
+        let server = Server(), pid = getpid(), layer = Layer(), area = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        layer.isHidden = true
+        let follower = ThumbnailFollower(windows: .init(onScreen: { server.onScreen() }, describe: { ids in
+            ids.map { [kCGWindowOwnerPID as String: pid, kCGWindowIsOnscreen as String: true, kCGWindowNumber as String: $0, kCGWindowLayer as String: 15,
+                       kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 170, height: 130).dictionaryRepresentation] }
+        }))
+        func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+        follower.start(owner: pid, covered: [])
+        follower.setLabels([900_000_001: .init(layer: layer, area: area)])
+        follower.isHighlighting = true
+        await wait(0.1)
+        XCTAssertTrue(layer.isHidden, "not yet: see testHighlightWaitsUntilThumbnailsAreUnderWay")
+        await wait(0.4)
+        XCTAssertFalse(layer.isHidden)
+        XCTAssertEqual(layer.position, CGPoint(x: 85, y: 60.5))
+        let changes = layer.changes, looks = server.count
+        await wait(0.2)
+        XCTAssertGreaterThan(server.count, looks + 5)
+        XCTAssertEqual(layer.changes, changes)
+        // Something else moved it: put right at the next look.
+        layer.position = .zero
+        await wait(0.1)
+        XCTAssertEqual(layer.position, CGPoint(x: 85, y: 60.5))
+        follower.isHighlighting = false
+        XCTAssertTrue(layer.isHidden)
+        follower.stop()
+    }
 }

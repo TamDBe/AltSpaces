@@ -270,17 +270,25 @@ final class ThumbnailFollower: @unchecked Sendable {
     private func draw() {
         if !isUncovered, hasHighlight { isUncovered = canShow() }
         let shows = hasHighlight && isUncovered
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        var changes: [(layer: CALayer, position: CGPoint)] = []
         for (id, label) in labels {
             // A thumbnail that is gone may be back as another window any moment.
+            var position = label.layer.position
             if shows, let picture = thumbnails[id]?.picture {
-                label.layer.position = CGPoint(x: picture.midX - label.area.minX, y: picture.midY - label.area.minY)
+                position = CGPoint(x: picture.midX - label.area.minX, y: picture.midY - label.area.minY)
             }
-            label.layer.isHidden = !shows
+            if position != label.layer.position || label.layer.isHidden == shows { changes.append((label.layer, position)) }
         }
-        CATransaction.commit()
-        CATransaction.flush()
+        if !changes.isEmpty {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (layer, position) in changes {
+                layer.position = position
+                layer.isHidden = !shows
+            }
+            CATransaction.commit()
+            CATransaction.flush()
+        }
         if shows != isShown {
             isShown = shows
             Self.log.notice("highlight \(shows ? "shown" : "hidden", privacy: .public)")

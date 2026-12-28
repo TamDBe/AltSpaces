@@ -212,34 +212,21 @@ final class SpaceProvisioner: ObservableObject {
     }
 
     /// Switches via the target display's AX thumbnail without moving the pointer.
-    static func selectInMissionControl(_ space: SpaceInfo, reload: () -> [SpaceInfo]) async -> Bool {
+    static func selectInMissionControl(_ space: SpaceInfo, for request: SwitchRequests.Request, reload: @escaping () -> [SpaceInfo]) async -> Bool {
         guard Accessibility.isTrusted, let display = Displays.id(of: space.displayUUID),
               let root = MissionControlTree.root
         else { return false }
-
-        let displays = [space.displayNumber: display]
-        let openedHere = findList(in: root) == nil
-        if openedHere { openMissionControl() }
-        defer {
-            if openedHere, !Task.isCancelled, findList(in: root) != nil { openMissionControl() }
-        }
-
-        for _ in 0..<40 {
-            guard !Task.isCancelled else { return false }
-            if let part = missionControl(in: root, on: display, of: displays),
-               let list = findList(in: part),
-               let thumbnail = thumbnail(of: space, in: list, spaces: reload()) {
+        let pick = MissionControlPick(
+            isOpen: { findList(in: root) != nil },
+            toggle: openMissionControl,
+            press: {
+                guard let part = missionControl(in: root, on: display, of: [space.displayNumber: display]), let list = findList(in: part),
+                      let thumbnail = thumbnail(of: space, in: list, spaces: reload()) else { return false }
                 AXUIElementPerformAction(thumbnail, kAXPressAction as CFString)
-                for _ in 0..<20 {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard !Task.isCancelled else { return false }
-                    if reload().contains(where: { $0.id == space.id && $0.isCurrent }) { return true }
-                }
-                return false
-            }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        return false
+                return true
+            },
+            isThere: { reload().contains { $0.id == space.id && $0.isCurrent } })
+        return await pick.run(for: request)
     }
 
     /// The Space's thumbnail, only if the bar clearly matches the window

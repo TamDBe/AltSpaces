@@ -70,6 +70,7 @@ final class AppState: ObservableObject {
         menuBarRightClick.start()
         menuBarToolTip.start()
         spaceSwitcher.isMissionControlOpen = { [weak self] in self?.missionControlLabel.isOpen ?? false }
+        spaceSwitcher.willStep = { SpaceSwitcher.handOver() }
         spaceSwitcher.willOpen = { [weak self] in self?.monitor.refresh() } // which display has focus
         missionControlLabel.didOpen = { [weak self] in
             self?.flashCoordinator.missionControlDidOpen()

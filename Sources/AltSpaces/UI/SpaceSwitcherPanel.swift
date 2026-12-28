@@ -59,6 +59,8 @@ final class SpaceSwitcherController {
 
     /// Whether Mission Control is open right now (from MissionControlLabel).
     var isMissionControlOpen: () -> Bool = { false }
+    /// Called as the shortcut is used.
+    var willStep: () -> Void = {}
     /// Called just before the shortcut opens Mission Control.
     var willOpen: () -> Void = {}
     /// The Mission Control overlay, which draws and activates the highlight.
@@ -130,6 +132,7 @@ final class SpaceSwitcherController {
     }
 
     func hotKey(_ id: UInt32) {
+        willStep()
         let open = isMissionControlOpen()
         pointerRest = CGEvent(source: nil)?.location
         // Pressed again before there is a highlight to move.

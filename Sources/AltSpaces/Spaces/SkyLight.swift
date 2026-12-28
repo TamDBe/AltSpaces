@@ -198,11 +198,20 @@ enum SkyLight {
     }
 
     /// AltSpaces' own window goes when its Space is closed. (Others are moved to
-    /// the display's first desktop.)
+    /// a desktop that stays, for all to see.) Call it once the window is on screen.
     static func bindToSpace(_ id: CGWindowID) {
         var tag: UInt64 = 1 << 48
         _ = setTagsFn?(connection, id, &tag, 64)
     }
+
+    /// Whether it does (for tests).
+    static func isBoundToSpace(_ id: CGWindowID) -> Bool {
+        var tags: UInt64 = 0
+        guard let getTagsFn, getTagsFn(connection, id, &tags, 64) == 0 else { return false }
+        return tags & 1 << 48 != 0
+    }
+    private typealias GetTagsFn = @convention(c) (ConnectionID, CGWindowID, UnsafeMutablePointer<UInt64>, Int32) -> Int32
+    private static let getTagsFn = symbol("SLSGetWindowTags", as: GetTagsFn.self)
 
     /// A Space of the window server's own that is never shown.
     private static let hiddenSpace: SpaceID = {

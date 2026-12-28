@@ -451,6 +451,7 @@ final class SpaceSwitchHUD {
         layOut(window, on: screen)
         window.alphaValue = alpha
         window.orderFrontRegardless()
+        SpaceLabelWindow.bind(window)
         guardDrift(window, space: id)
         return Label(window: window, model: model, isFullscreen: fullscreen)
     }

@@ -233,6 +233,7 @@ final class DesktopLabelController {
         window.setFrame(screen.frame.offsetBy(dx: Self.away, dy: 0), display: false)
         window.alphaValue = visible && Self.away == 0 ? 1 : 0 // hidden until moved to its Space
         window.orderFront(nil)
+        SpaceLabelWindow.bind(window)
         guardDrift(window, space: id)
         return Overlay(window: window, model: model, screen: screen)
     }

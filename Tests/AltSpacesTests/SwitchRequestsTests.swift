@@ -56,11 +56,16 @@ final class SwitchRequestsTests: XCTestCase {
             return nil
         }
     }
-    private func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+    /// All of them are through, and Mission Control is as they leave it. Then
+    /// nothing more may happen.
+    private func finished(_ count: Int, isOpen: Bool = false) async {
+        await until { [self] in results.count == count && control.isOpen == isOpen }
+        await pause(0.4)
+    }
 
     func testOneSwitch() async {
         far(1)
-        await wait(1)
+        await finished(1)
         XCTAssertEqual(control.log, ["open", "press 1"])
         XCTAssertEqual(results, ["1 arrived"])
         XCTAssertFalse(control.isOpen)
@@ -72,7 +77,7 @@ final class SwitchRequestsTests: XCTestCase {
     func testTwoOnAnotherDisplayAtOnce() async {
         far(1)
         far(2)
-        await wait(1.5)
+        await finished(2)
         XCTAssertEqual(control.log, ["open", "close", "open", "press 2"])
         XCTAssertEqual(results, ["1 cancelled", "2 arrived"])
         XCTAssertEqual(control.current, 2)
@@ -82,10 +87,10 @@ final class SwitchRequestsTests: XCTestCase {
     /// The first is pressed already: its Mission Control is closing.
     func testASecondWhileTheFirstArrives() async {
         far(1)
-        await wait(0.2)
+        await until { [self] in control.log.count == 2 }
         XCTAssertEqual(control.log, ["open", "press 1"])
         far(2)
-        await wait(1.5)
+        await finished(2)
         XCTAssertEqual(control.log, ["open", "press 1", "open", "press 2"])
         XCTAssertEqual(control.current, 2)
         XCTAssertFalse(control.isOpen)
@@ -95,7 +100,8 @@ final class SwitchRequestsTests: XCTestCase {
         far(1)
         near(5)
         XCTAssertEqual(control.log, [], "not over a Mission Control that opens")
-        await wait(1)
+        await until { [self] in control.log.last == "late key 5" }
+        await finished(1)
         XCTAssertEqual(control.log, ["open", "close", "late key 5"])
         XCTAssertEqual(results, ["1 cancelled"])
         XCTAssertFalse(control.isOpen)
@@ -106,7 +112,7 @@ final class SwitchRequestsTests: XCTestCase {
         far(2)
         near(5)
         far(3)
-        await wait(1.5)
+        await finished(2)
         XCTAssertEqual(control.log, ["open", "close", "open", "press 3"])
         XCTAssertEqual(results, ["1 cancelled", "3 arrived"])
     }
@@ -115,7 +121,7 @@ final class SwitchRequestsTests: XCTestCase {
     func testHandedOver() async {
         far(1)
         requests.handOver()
-        await wait(1)
+        await finished(1, isOpen: true)
         XCTAssertEqual(control.log, ["open"])
         XCTAssertTrue(control.isOpen)
         XCTAssertEqual(results, ["1 cancelled"])
@@ -126,7 +132,7 @@ final class SwitchRequestsTests: XCTestCase {
         let pick = MissionControlPick(isOpen: { self.control.isOpen }, toggle: control.toggle, press: { self.control.press(1) }, isThere: { false },
                                       pause: { try? await Task.sleep(for: .seconds($0 / 4)) })
         requests.begin { _ in { [self] in results.append("\(await pick.run(for: $0))") } }
-        await wait(1.5)
+        await finished(1)
         XCTAssertEqual(control.log, ["open", "press 1", "close"])
         XCTAssertEqual(results, ["false"])
         XCTAssertFalse(control.isOpen)

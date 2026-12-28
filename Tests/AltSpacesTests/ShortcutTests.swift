@@ -57,15 +57,14 @@ final class ShortcutTests: XCTestCase {
 
     override func tearDown() async throws { shortcut?.missionControlDidClose() }
 
-    private func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
-
     /// ⌥ is up again before anyone looks.
     func testAQuickTapWithMissionControlOpen() async {
         bar.open(expanded: true)
         shortcut.missionControlDidOpen()
         isHeld = false
         shortcut.hotKey(forward)
-        await wait(0.1)
+        await until { [self] in !bar.chosen.isEmpty }
+        await pause(0.1)
         XCTAssertEqual(bar.chosen, [1])
     }
 
@@ -74,10 +73,10 @@ final class ShortcutTests: XCTestCase {
         shortcut.missionControlDidOpen()
         isHeld = false
         shortcut.hotKey(forward)
-        await wait(0.1)
+        await pause(0.1)
         XCTAssertEqual(bar.chosen, [])
         bar.isExpanded = true
-        await wait(0.1)
+        await until { [self] in !bar.chosen.isEmpty }
         XCTAssertEqual(bar.chosen, [1])
     }
 
@@ -87,11 +86,12 @@ final class ShortcutTests: XCTestCase {
         shortcut.hotKey(forward)
         shortcut.hotKey(backward)
         bar.open(expanded: true)
-        await wait(0.1)
+        await until { [self] in bar.hasHighlight }
+        await pause(0.1)
         XCTAssertEqual(bar.highlight, 2)
         XCTAssertEqual(bar.chosen, [])
         isHeld = false
-        await wait(0.1)
+        await until { [self] in !bar.chosen.isEmpty }
         XCTAssertEqual(bar.chosen, [2])
     }
 
@@ -105,27 +105,30 @@ final class ShortcutTests: XCTestCase {
         bar.open(expanded: true)
         // Long enough for one look each: the first used to take both steps, and
         // the second to end what was left of them.
-        await wait(0.045)
+        await until { [self] in bar.highlight == 2 }
+        await pause(0.015)
         XCTAssertEqual(bar.highlight, 2)
         shortcut.hotKey(forward)
-        await wait(0.05)
+        await until { [self] in bar.highlight == 3 }
+        await pause(0.05)
         XCTAssertEqual(bar.highlight, 3)
     }
 
     /// ... nor ends it, once it has waited too long itself.
     func testAnEarlierWaitDoesNotEndTheNextSession() async {
         shortcut.hotKey(forward)
-        await wait(2.5)
+        await pause(2.5)
         bar.open(expanded: false)
         bar.close()
         shortcut.hotKey(forward)
-        await wait(0.8) // the first wait is 3.3 s old
+        await pause(0.8) // the first wait is 3.3 s old
         shortcut.hotKey(forward) // adds up, if that one still goes on
         bar.open(expanded: true)
-        await wait(0.1)
+        await until { [self] in bar.hasHighlight }
+        await pause(0.1)
         XCTAssertEqual(bar.highlight, 2)
         isHeld = false
-        await wait(0.1)
+        await until { [self] in !bar.chosen.isEmpty }
         XCTAssertEqual(bar.chosen, [2])
     }
 
@@ -139,10 +142,11 @@ final class ShortcutTests: XCTestCase {
         bar.gone?()
         XCTAssertEqual(bar.toggled, 1)
         bar.open(expanded: true)
-        await wait(0.1)
+        await until { [self] in bar.hasHighlight }
+        await pause(0.1)
         XCTAssertEqual(bar.highlight, 2)
         isHeld = false
-        await wait(0.1)
+        await until { [self] in !bar.chosen.isEmpty }
         XCTAssertEqual(bar.chosen, [2])
     }
 
@@ -151,11 +155,12 @@ final class ShortcutTests: XCTestCase {
         bar.open(expanded: true)
         shortcut.hotKey(forward)
         bar.close()
-        await wait(0.05)
+        await until { [self] in bar.gone != nil }
         bar.gone?()
         XCTAssertEqual(bar.toggled, 1)
         bar.open(expanded: true)
-        await wait(0.1)
+        await until { [self] in bar.hasHighlight }
+        await pause(0.1)
         XCTAssertEqual(bar.highlight, 1)
     }
 
@@ -175,18 +180,18 @@ final class ShortcutTests: XCTestCase {
         shortcut.endSession()
         bar.open(expanded: true)
         shortcut.missionControlDidOpen() // by some other way
-        await wait(0.1)
+        await pause(0.1)
         XCTAssertNil(bar.highlight)
     }
 
     /// macOS dropped the request to open it.
     func testAsksAgainOnlyInTheSameSession() async {
         shortcut.hotKey(forward)
-        await wait(0.9)
+        await until { [self] in bar.toggled == 2 }
         XCTAssertEqual(bar.toggled, 2)
         shortcut.endSession()
         shortcut.missionControlDidOpen()
-        await wait(0.9)
+        await pause(0.9)
         XCTAssertEqual(bar.toggled, 2)
     }
 }

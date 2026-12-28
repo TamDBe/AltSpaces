@@ -1,0 +1,192 @@
+import AppKit
+import XCTest
+@testable import AltSpaces
+
+/// The shortcut's sessions on macOS 27, without Mission Control.
+@MainActor
+final class ShortcutTests: XCTestCase {
+    /// A Spaces bar with five Spaces, the first of them current.
+    private final class Bar: ShortcutBar {
+        var isOpen = false
+        var isClosing = false
+        var vanishedAt: CFTimeInterval = 0
+        var isExpanded = false
+        var highlight: Int?
+        var chosen: [Int] = []
+        var toggled = 0
+        var isGone: Bool { !isOpen }
+        var knowsCurrent: Bool { isOpen && isExpanded }
+        var hasHighlight: Bool { highlight != nil }
+        /// Goes on with what waits for Mission Control to be gone.
+        var gone: (() -> Void)?
+        var didClose: () -> Void = {}
+
+        func open(expanded: Bool) { (isOpen, isExpanded) = (true, expanded) }
+        func close() {
+            (isOpen, isExpanded, isClosing, highlight) = (false, false, false, nil)
+            didClose()
+        }
+        func expectOpening(until end: CFTimeInterval) {}
+        func takeAsClosed() { if isOpen { close() } }
+        func whenGone(_ body: @escaping () -> Void) { gone = body }
+        func stepHighlight(_ delta: Int) { if isOpen { highlight = ((highlight ?? 0) + delta + 5) % 5 } }
+        func jumpHighlight(_ index: Int) { highlight = index }
+        func setHighlight(_ target: Target) {}
+        func hover(at point: CGPoint) -> Bool { false }
+        func item(at point: CGPoint) -> Target? { nil }
+        func isCurrentDesktop(_ target: Target) -> Bool { false }
+        func isOnWorkingDisplay(_ display: CGDirectDisplayID?, _ frame: CGRect) -> Bool { true }
+        func activateHighlight(optionClick: Bool, fallback: @escaping (SkyLight.SpaceID) -> Void) { highlight.map { chosen.append($0) } }
+    }
+
+    private let forward: UInt32 = 1, backward: UInt32 = 2
+    private var bar: Bar!
+    private var shortcut: SpaceSwitcherController!
+    private var isHeld = true
+
+    override func setUp() async throws {
+        try XCTSkipUnless(MissionControlTree.isInWindowManager, "macOS 27 only")
+        bar = Bar()
+        isHeld = true
+        shortcut = SpaceSwitcherController(outside: .init(modifierIsDown: { [unowned self] in isHeld },
+                                                          toggleMissionControl: { [unowned self] in bar.toggled += 1 }, takesInput: false))
+        shortcut.bar = bar
+        shortcut.isMissionControlOpen = { [unowned self] in bar.isOpen }
+        bar.didClose = { [unowned self] in shortcut.missionControlDidClose() }
+    }
+
+    override func tearDown() async throws { shortcut?.missionControlDidClose() }
+
+    private func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+
+    /// ⌥ is up again before anyone looks.
+    func testAQuickTapWithMissionControlOpen() async {
+        bar.open(expanded: true)
+        shortcut.missionControlDidOpen()
+        isHeld = false
+        shortcut.hotKey(forward)
+        await wait(0.1)
+        XCTAssertEqual(bar.chosen, [1])
+    }
+
+    func testAQuickTapWithOnlyTitlesShown() async {
+        bar.open(expanded: false)
+        shortcut.missionControlDidOpen()
+        isHeld = false
+        shortcut.hotKey(forward)
+        await wait(0.1)
+        XCTAssertEqual(bar.chosen, [])
+        bar.isExpanded = true
+        await wait(0.1)
+        XCTAssertEqual(bar.chosen, [1])
+    }
+
+    func testPressesAddUpUntilTheBarExpands() async {
+        shortcut.hotKey(forward)
+        shortcut.hotKey(forward)
+        shortcut.hotKey(forward)
+        shortcut.hotKey(backward)
+        bar.open(expanded: true)
+        await wait(0.1)
+        XCTAssertEqual(bar.highlight, 2)
+        XCTAssertEqual(bar.chosen, [])
+        isHeld = false
+        await wait(0.1)
+        XCTAssertEqual(bar.chosen, [2])
+    }
+
+    /// The wait for a bar that was closed again doesn't take the next one's steps.
+    func testAnEarlierWaitLeavesTheNextSessionAlone() async {
+        shortcut.hotKey(forward)
+        bar.open(expanded: false)
+        bar.close()
+        shortcut.hotKey(forward)
+        shortcut.hotKey(forward)
+        bar.open(expanded: true)
+        // Long enough for one look each: the first used to take both steps, and
+        // the second to end what was left of them.
+        await wait(0.045)
+        XCTAssertEqual(bar.highlight, 2)
+        shortcut.hotKey(forward)
+        await wait(0.05)
+        XCTAssertEqual(bar.highlight, 3)
+    }
+
+    /// ... nor ends it, once it has waited too long itself.
+    func testAnEarlierWaitDoesNotEndTheNextSession() async {
+        shortcut.hotKey(forward)
+        await wait(2.5)
+        bar.open(expanded: false)
+        bar.close()
+        shortcut.hotKey(forward)
+        await wait(0.8) // the first wait is 3.3 s old
+        shortcut.hotKey(forward) // adds up, if that one still goes on
+        bar.open(expanded: true)
+        await wait(0.1)
+        XCTAssertEqual(bar.highlight, 2)
+        isHeld = false
+        await wait(0.1)
+        XCTAssertEqual(bar.chosen, [2])
+    }
+
+    func testOpensAgainWhileItCloses() async {
+        bar.open(expanded: true)
+        shortcut.hotKey(forward)
+        bar.isClosing = true
+        shortcut.hotKey(forward)
+        XCTAssertEqual(bar.toggled, 0, "not before it is gone")
+        shortcut.hotKey(forward)
+        bar.gone?()
+        XCTAssertEqual(bar.toggled, 1)
+        bar.open(expanded: true)
+        await wait(0.1)
+        XCTAssertEqual(bar.highlight, 2)
+        isHeld = false
+        await wait(0.1)
+        XCTAssertEqual(bar.chosen, [2])
+    }
+
+    /// Mission Control was closing for some other reason as the shortcut was pressed.
+    func testOpensAgainIfTheClosingShowsAfterThePress() async {
+        bar.open(expanded: true)
+        shortcut.hotKey(forward)
+        bar.close()
+        await wait(0.05)
+        bar.gone?()
+        XCTAssertEqual(bar.toggled, 1)
+        bar.open(expanded: true)
+        await wait(0.1)
+        XCTAssertEqual(bar.highlight, 1)
+    }
+
+    /// Turned off, or another shortcut chosen, while it waits.
+    func testCancelledWhileItWaitsForTheClosing() async {
+        bar.open(expanded: true)
+        shortcut.hotKey(forward)
+        bar.isClosing = true
+        shortcut.hotKey(forward)
+        shortcut.endSession()
+        bar.gone?()
+        XCTAssertEqual(bar.toggled, 0)
+    }
+
+    func testCancelledWhileItWaitsForTheBar() async {
+        shortcut.hotKey(forward)
+        shortcut.endSession()
+        bar.open(expanded: true)
+        shortcut.missionControlDidOpen() // by some other way
+        await wait(0.1)
+        XCTAssertNil(bar.highlight)
+    }
+
+    /// macOS dropped the request to open it.
+    func testAsksAgainOnlyInTheSameSession() async {
+        shortcut.hotKey(forward)
+        await wait(0.9)
+        XCTAssertEqual(bar.toggled, 2)
+        shortcut.endSession()
+        shortcut.missionControlDidOpen()
+        await wait(0.9)
+        XCTAssertEqual(bar.toggled, 2)
+    }
+}

@@ -245,13 +245,15 @@ final class MissionControlLabel {
     /// WindowManager has no elements at all once Mission Control is closed.
     var isGone: Bool { (watchedRoot ?? MissionControlTree.root).flatMap(MissionControlTree.childCount) == 0 }
 
-    /// macOS 27: takes Mission Control, which is closing, as closed, and goes on
-    /// once it is gone.
-    func whenGone(_ body: @escaping () -> Void) {
+    /// macOS 27: takes Mission Control, which is closing, as closed. Call
+    /// `whenGone` next.
+    func takeAsClosed() {
         if isOpen { setOpen(false) }
         awaitsGone = true
-        waitUntilGone(until: CACurrentMediaTime() + 0.5, body)
     }
+
+    /// Goes on once it is gone.
+    func whenGone(_ body: @escaping () -> Void) { waitUntilGone(until: CACurrentMediaTime() + 0.5, body) }
 
     private func waitUntilGone(until end: CFTimeInterval, _ body: @escaping () -> Void) {
         guard !isGone, CACurrentMediaTime() < end else {

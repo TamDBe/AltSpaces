@@ -792,6 +792,10 @@ final class MissionControlLabel {
         if children.count == bar.items.count - 1, closing != nil, let began = barWatch?.change(in: list, waitingUpTo: 0.004) {
             closeUp(began: began) // first thing: finding out the rest takes a while
         }
+        // Asked once for all of them on macOS 27. If it doesn't answer just now,
+        // they stay as they are until the next look.
+        let listFrame = MissionControlTree.isInWindowManager ? Self.frame(list) : nil
+        if MissionControlTree.isInWindowManager, listFrame == nil { return }
         guard let entries = match(children, in: bar) else { return }
         let elements = children
         bar.elements = elements
@@ -811,7 +815,7 @@ final class MissionControlLabel {
         }
         var out: [BarItem] = []
         for (index, (element, entry)) in zip(elements, entries).enumerated() {
-            guard var frame = Self.frame(element), let whole = Self.frame(list) else {
+            guard var frame = Self.frame(element), let whole = listFrame ?? Self.frame(list) else {
                 // Not answering just now: leave it where it was.
                 if let old = bar.items.first(where: { $0.key == entry.key }) { out.append(old) }
                 continue

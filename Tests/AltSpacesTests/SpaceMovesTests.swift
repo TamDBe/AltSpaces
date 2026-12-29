@@ -109,35 +109,101 @@ final class SpaceMovesTests: XCTestCase {
         SpaceInfo(id: id, uuid: "test-\(id)", kind: .desktop, displayUUID: display, displayNumber: 1, index: index, isCurrent: false)
     }
 
-    func testNamedOnlyOnceItIsListedThere() async throws {
+    /// One made-up desktop: "Desktop 4" on display A, as listed and as the window server has it.
+    @MainActor private final class Names {
+        static let id: SkyLight.SpaceID = 999_999_001 // there is none
+        let names = ThumbnailNames()
+        var list: [SpaceInfo], display = "A", asked: [String] = [], isOpen = true
+        var windows: [CGWindowID] { names.windows(on: Self.id) }
+
+        init(_ first: SpaceInfo, on screen: NSScreen) {
+            list = [first]
+            names.screenForDisplay = { _ in screen }
+            names.spaces = { [weak self] in self?.list ?? [] }
+            names.listWindows = { [] }
+            names.name = { [weak self] in self?.asked.append("Desktop \($0.index)"); return ("Desktop \($0.index)", nil) }
+            names.displayOfSpace = { [weak self] _ in self?.display }
+            names.isMissionControlOpen = { [weak self] in self?.isOpen ?? false }
+            names.start()
+        }
+        /// Dropped on another display. The list doesn't have it there yet.
+        func drop(on new: String) {
+            (display, asked) = (new, [])
+            names.moved(Self.id)
+        }
+    }
+    private func makeNames() throws -> Names {
         try XCTSkipUnless(MissionControlTree.isInWindowManager, "macOS 27 only")
         try XCTSkipUnless(SettingsStore.shared.showInMissionControl)
-        let id: SkyLight.SpaceID = 999_999_001 // there is none
-        let names = ThumbnailNames(), screen = try XCTUnwrap(NSScreen.screens.first)
-        var list = [desktop(id, on: "A", index: 4)], display = "A", asked: [String] = []
-        names.screenForDisplay = { _ in screen }
-        names.spaces = { list }
-        names.listWindows = { [] }
-        names.name = { asked.append("Desktop \($0.index)"); return ("Desktop \($0.index)", nil) }
-        names.displayOfSpace = { _ in display }
-        names.start()
-        let before = names.windows(on: id)
-        XCTAssertFalse(before.isEmpty)
-        display = "B"
-        asked = []
-        names.moved(id)
-        names.update() // for some other reason
+        let made = Names(desktop(Names.id, on: "A", index: 4), on: try XCTUnwrap(NSScreen.screens.first))
+        XCTAssertFalse(made.windows.isEmpty)
+        addTeardownBlock { @MainActor in made.names.closed(Names.id); made.list = [] }
+        return made
+    }
+
+    func testNamedOnlyOnceItIsListedThere() async throws {
+        let made = try makeNames(), before = made.windows
+        made.drop(on: "B")
+        made.names.update() // for some other reason
         await pause(0.05)
-        XCTAssertEqual(names.windows(on: id), [], "no name rather than the old one")
-        XCTAssertEqual(asked, [])
-        list = [desktop(id, on: "B", index: 1)]
-        await until { !names.windows(on: id).isEmpty }
-        XCTAssertFalse(names.windows(on: id).isEmpty)
-        XCTAssertTrue(Set(names.windows(on: id)).isDisjoint(with: before))
-        XCTAssertEqual(asked.first, "Desktop 1")
-        list = []
-        display = ""
-        names.moved(id) // takes its windows away
-        await pause(0.6)
+        XCTAssertEqual(made.windows, [], "no name rather than the old one")
+        XCTAssertEqual(made.asked, [])
+        made.list = [desktop(Names.id, on: "B", index: 1)]
+        await until { !made.windows.isEmpty }
+        XCTAssertFalse(made.windows.isEmpty)
+        XCTAssertTrue(Set(made.windows).isDisjoint(with: before))
+        XCTAssertEqual(made.asked.first, "Desktop 1")
+    }
+
+    /// The list takes longer than anyone looks closely. Mission Control is still open.
+    func testNoOldNameHoweverLateTheList() async throws {
+        let made = try makeNames()
+        made.drop(on: "B")
+        await pause(0.8)
+        made.names.update()
+        XCTAssertEqual(made.windows, [])
+        XCTAssertEqual(made.asked, [])
+        made.list = [desktop(Names.id, on: "B", index: 1)]
+        await until { !made.windows.isEmpty } // by itself
+        XCTAssertFalse(made.windows.isEmpty)
+        XCTAssertEqual(made.asked.first, "Desktop 1")
+    }
+
+    /// Mission Control has closed meanwhile: the next update does it.
+    func testALaterUpdateNamesIt() async throws {
+        let made = try makeNames()
+        made.isOpen = false
+        made.drop(on: "B")
+        await pause(0.8)
+        XCTAssertEqual(made.windows, [])
+        made.list = [desktop(Names.id, on: "B", index: 1)]
+        made.names.update()
+        XCTAssertFalse(made.windows.isEmpty)
+        XCTAssertEqual(made.asked.first, "Desktop 1")
+    }
+
+    /// It went back while nobody looked (its display was unplugged, say), so it
+    /// is never listed where it was dropped.
+    func testNamedWhereItIsIfItWentElsewhere() async throws {
+        let made = try makeNames()
+        made.isOpen = false
+        made.drop(on: "B")
+        await pause(0.8)
+        made.names.update()
+        XCTAssertEqual(made.windows, [])
+        made.display = "A"
+        made.names.update()
+        XCTAssertFalse(made.windows.isEmpty)
+        XCTAssertEqual(made.asked.first, "Desktop 4")
+    }
+
+    /// Closed before it was listed: nothing of the move is left.
+    func testClosedWhileItWaits() async throws {
+        let made = try makeNames()
+        made.isOpen = false
+        made.drop(on: "B")
+        made.names.closed(Names.id)
+        made.names.update() // one of that number, as if it were new
+        XCTAssertFalse(made.windows.isEmpty)
     }
 }

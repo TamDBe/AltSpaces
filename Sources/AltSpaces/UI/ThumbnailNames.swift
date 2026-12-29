@@ -81,12 +81,18 @@ final class ThumbnailNames {
         SkyLight.onDesktopEvent { [weak self] id, isNew in
             guard let self else { return }
             guard !isNew else { self.added(id); return }
-            self.removed(id)
-            // The desktops after it are numbered anew, with their titles.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { MainActor.assumeIsolated { self.update() } }
+            self.closed(id)
         }
         update()
         watchWindows()
+    }
+
+    /// A Space is gone.
+    func closed(_ id: SkyLight.SpaceID) {
+        moving[id] = nil
+        removed(id)
+        // The desktops after it are numbered anew, with their titles.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { MainActor.assumeIsolated { self.update() } }
     }
 
     // MARK: Keeping up
@@ -112,8 +118,7 @@ final class ThumbnailNames {
         let live = Set(named.map(\.id))
         for id in strips.keys where !live.contains(id) { removed(id) }
         for space in named {
-            // The list may still have it where it was.
-            if let display = moving[space.id], display != space.displayUUID { continue }
+            guard isUpToDate(space) else { continue }
             guard let screen = screenForDisplay(space.displayUUID) else { continue }
             let (name, style) = name(space)
             show(look(name: name, style: style, screen: screen, isFullscreen: space.kind == .fullscreen), on: space)
@@ -206,19 +211,29 @@ final class ThumbnailNames {
         nameMoved(id, to: display, since: CACurrentMediaTime())
     }
 
+    /// False while the list has a Space where it was before it moved.
+    private func isUpToDate(_ space: SpaceInfo) -> Bool {
+        guard let display = moving[space.id] else { return true }
+        // It may have gone elsewhere since, and nobody noticed.
+        guard display == space.displayUUID || displayOfSpace(space.id) == space.displayUUID else { return false }
+        moving[space.id] = nil
+        return true
+    }
+
     private func nameMoved(_ id: SkyLight.SpaceID, to display: String, since began: CFTimeInterval) {
         guard moving[id] == display else { return } // moved on
         let isListed = spaces().contains { $0.id == id && $0.displayUUID == display }, waited = CACurrentMediaTime() - began
-        guard isListed || waited > 0.5 else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) { [weak self] in
+        guard isListed else {
+            // The list is late. Once Mission Control has closed, the next update does.
+            guard waited < 0.5 || isMissionControlOpen() else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (waited < 0.5 ? 0.004 : 0.1)) { [weak self] in
                 MainActor.assumeIsolated { self?.nameMoved(id, to: display, since: began) }
             }
             return
         }
-        moving[id] = nil
         update()
         CATransaction.flush()
-        Self.log.notice("Space \(id) named for its new display, listed: \(isListed), \((CACurrentMediaTime() - began) * 1000, privacy: .public) ms after it was noticed, \(SpaceMoves.sinceRelease, privacy: .public) ms after the button")
+        Self.log.notice("Space \(id) named for its new display \((CACurrentMediaTime() - began) * 1000, privacy: .public) ms after it was noticed, \(SpaceMoves.sinceRelease, privacy: .public) ms after the button")
     }
 
     private func removed(_ id: SkyLight.SpaceID) {

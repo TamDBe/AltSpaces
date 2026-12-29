@@ -156,6 +156,74 @@ final class ThumbnailFollowerTests: XCTestCase {
         follower.stop()
     }
 
+    // MARK: Grabbed and let go
+
+    /// One thumbnail, and a button that is pressed or not.
+    private final class Mouse: @unchecked Sendable {
+        private let lock = NSLock()
+        private var down = false, looks = 0
+        var isDown: Bool { get { lock.withLock { down } } set { lock.withLock { down = newValue } } }
+        func onScreen() -> [CGWindowID] { lock.withLock { looks += 1; return [900_000_002] } }
+        /// Keeps the main thread busy until what the button does now was seen,
+        /// and what there is to tell about it waits for the main thread.
+        func letItBeSeen() {
+            let before = lock.withLock { looks }, end = Date() + 10
+            while lock.withLock({ looks }) < before + 3, Date() < end { usleep(1000) }
+        }
+    }
+    @MainActor private func makeFollower(_ mouse: Mouse) -> ThumbnailFollower {
+        ThumbnailFollower(windows: .init(onScreen: { mouse.onScreen() }, describe: { _ in [] }, isButtonDown: { mouse.isDown }))
+    }
+
+    /// Mission Control closes just as a thumbnail was grabbed.
+    @MainActor
+    func testAGrabStillOnItsWayIsDroppedWithTheStop() async {
+        let mouse = Mouse(), follower = makeFollower(mouse), pid = getpid()
+        let moves = SpaceMoves(server: .init(display: { _ in "A" }, hide: { _ in }), patience: 0.05)
+        var told: [Bool] = []
+        follower.onGrab = { told.append($0); $0 ? moves.begin([1: []]) : moves.end() }
+        follower.start(owner: pid, covered: [])
+        mouse.isDown = true
+        mouse.letItBeSeen()
+        XCTAssertEqual(told, [])
+        follower.stop()
+        XCTAssertEqual(told, [false], "at once")
+        mouse.isDown = false
+        follower.start(owner: pid, covered: [])
+        await pause(0.2)
+        XCTAssertEqual(told, [false])
+        XCTAssertFalse(moves.isWatching)
+        follower.stop()
+    }
+
+    /// ... or was let go.
+    @MainActor
+    func testAReleaseStillOnItsWayIsNotLost() async {
+        let mouse = Mouse(), follower = makeFollower(mouse), pid = getpid()
+        let moves = SpaceMoves(server: .init(display: { _ in "A" }, hide: { _ in }), patience: 0.05)
+        var told: [Bool] = []
+        follower.onGrab = { told.append($0); $0 ? moves.begin([1: []]) : moves.end() }
+        follower.start(owner: pid, covered: [])
+        mouse.isDown = true
+        await until { !told.isEmpty }
+        XCTAssertTrue(moves.isWatching)
+        mouse.isDown = false
+        mouse.letItBeSeen()
+        XCTAssertEqual(told, [true])
+        follower.stop()
+        XCTAssertEqual(told, [true, false], "at once")
+        // Grabbed again after Mission Control has opened again: the old release doesn't end that.
+        mouse.isDown = true
+        follower.start(owner: pid, covered: [])
+        await until { told.count > 2 }
+        await pause(0.2)
+        XCTAssertEqual(told, [true, false, true])
+        XCTAssertTrue(moves.isWatching)
+        follower.stop()
+        await until { !moves.isWatching }
+        XCTAssertFalse(moves.isWatching)
+    }
+
     /// Looks go on many times a second, but only a change is drawn.
     @MainActor
     func testDrawsOnlyWhatChanged() async {

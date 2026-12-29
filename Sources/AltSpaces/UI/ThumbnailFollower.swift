@@ -35,6 +35,7 @@ final class ThumbnailFollower: @unchecked Sendable {
         var onScreen: @Sendable () -> [CGWindowID] = { ThumbnailFollower.windowsOnScreen() }
         /// As CGWindowListCreateDescriptionFromArray has them.
         var describe: @Sendable ([CGWindowID]) -> [[String: Any]] = { ThumbnailFollower.describe($0) }
+        var isButtonDown: @Sendable () -> Bool = { CGEventSource.buttonState(.combinedSessionState, button: .left) }
     }
     private let server: Windows
     init(windows: Windows = Windows()) { server = windows }
@@ -122,15 +123,16 @@ final class ThumbnailFollower: @unchecked Sendable {
     /// Whatever hasn't shrunk by now never will.
     func uncover() { lock.withLock { covered = [] } }
 
-    func stop() {
-        let wasGrabbed = lock.withLock {
+    /// Whatever was grabbed is let go, at once. What is still on its way about
+    /// that is dropped (see read), so it can't come after this, or be missed.
+    @MainActor func stop() {
+        lock.withLock {
             forget()
             isOn = false
             run += 1
-            defer { isGrabbed = false }
-            return isGrabbed
+            isGrabbed = false
         }
-        if wasGrabbed { DispatchQueue.main.async { MainActor.assumeIsolated { self.onGrab(false) } } }
+        onGrab(false)
     }
 
     private func forget() {
@@ -196,7 +198,7 @@ final class ThumbnailFollower: @unchecked Sendable {
         let now = CACurrentMediaTime()
         let (owner, before, beforeFronts, passed) = lock.withLock { (self.owner, thumbnails, fronts, passedOver) }
         let ids = server.onScreen(), there = Set(ids)
-        let isDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
+        let isDown = server.isButtonDown()
         let inFull = now - describedAt > 0.25 || isDown
         if inFull { describedAt = now }
         // What is known already takes no more than a look at its place.
@@ -235,7 +237,7 @@ final class ThumbnailFollower: @unchecked Sendable {
             if !isNow { droppedAt = now }
             return isNow
         }
-        if let grab { DispatchQueue.main.async { MainActor.assumeIsolated { self.onGrab(grab) } } }
+        if let grab { DispatchQueue.main.async { MainActor.assumeIsolated { if self.isCurrent(run) { self.onGrab(grab) } } } }
         guard changed else { return }
         if now - lock.withLock({ droppedAt }) < 1 {
             Self.log.notice("thumbnails now \(found.count), \(SpaceMoves.sinceRelease, privacy: .public) ms after the button")

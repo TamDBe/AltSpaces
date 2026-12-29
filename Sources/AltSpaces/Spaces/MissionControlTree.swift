@@ -42,8 +42,12 @@ enum MissionControlTree {
 
     /// For label windows in front of app windows. On macOS 27 Mission Control's
     /// thumbnails show those labels too, so names would be there twice: transient
-    /// windows aren't shown.
-    static let floatingLabelBehavior: NSWindow.CollectionBehavior = isInWindowManager ? .transient : .stationary
+    /// windows aren't shown. But only while it is open: when AltSpaces becomes the
+    /// active app (arriving where its Settings window is, say), macOS pulls its
+    /// transient windows onto the active Space, and names show that shouldn't.
+    static func floatingLabelBehavior(inMissionControl isOpen: Bool, isInWindowManager: Bool = isInWindowManager) -> NSWindow.CollectionBehavior {
+        isOpen && isInWindowManager ? .transient : .stationary
+    }
 
     /// The frame for such a window on `screen`, with a name `size` of the
     /// display's height big. On macOS 27 a thumbnail leaves out every app window

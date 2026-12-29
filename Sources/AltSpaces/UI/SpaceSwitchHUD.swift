@@ -64,7 +64,16 @@ final class SpaceSwitchHUD {
     /// thumbnails would leave some of those out (see floatingLabelFrame). The
     /// names aren't shown there anyway.
     var isBehindApps = false {
-        didSet { for label in labels.values where label.window.level != level { label.window.level = level } }
+        didSet {
+            guard isBehindApps != oldValue else { return }
+            for label in labels.values {
+                label.window.level = level
+                label.window.collectionBehavior = behavior(fullscreen: label.isFullscreen)
+            }
+        }
+    }
+    private func behavior(fullscreen: Bool) -> NSWindow.CollectionBehavior {
+        [MissionControlTree.floatingLabelBehavior(inMissionControl: isBehindApps), .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
     }
     private var level: NSWindow.Level { isBehindApps ? DesktopLabelController.desktopLevel : Self.level }
 
@@ -440,7 +449,7 @@ final class SpaceSwitchHUD {
         // were pulled over, with it they stayed).
         // Fullscreen app Spaces only admit .fullScreenAuxiliary windows (tested:
         // without it the window is put on Desktop 1 instead).
-        window.collectionBehavior = [MissionControlTree.floatingLabelBehavior, .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
+        window.collectionBehavior = behavior(fullscreen: fullscreen)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false

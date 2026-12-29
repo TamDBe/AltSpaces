@@ -19,4 +19,13 @@ final class SpaceLabelWindowTests: XCTestCase {
         while !SkyLight.isBoundToSpace(id), Date() < end { RunLoop.main.run(until: Date() + 0.02) }
         XCTAssertTrue(SkyLight.isBoundToSpace(id))
     }
+
+    /// Transient windows are pulled onto the active Space whenever AltSpaces
+    /// becomes the active app, so labels are that in Mission Control only.
+    func testLabelsAreTransientInMissionControlOnly() {
+        XCTAssertEqual(MissionControlTree.floatingLabelBehavior(inMissionControl: false, isInWindowManager: true), .stationary)
+        XCTAssertEqual(MissionControlTree.floatingLabelBehavior(inMissionControl: true, isInWindowManager: true), .transient)
+        XCTAssertEqual(MissionControlTree.floatingLabelBehavior(inMissionControl: nil, isInWindowManager: true), .transient, "can't be known")
+        XCTAssertEqual(MissionControlTree.floatingLabelBehavior(inMissionControl: true, isInWindowManager: false), .stationary)
+    }
 }

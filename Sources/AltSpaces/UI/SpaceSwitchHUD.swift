@@ -66,14 +66,22 @@ final class SpaceSwitchHUD {
     var isBehindApps = false {
         didSet {
             guard isBehindApps != oldValue else { return }
-            for label in labels.values {
-                label.window.level = level
-                label.window.collectionBehavior = behavior(fullscreen: label.isFullscreen)
-            }
+            for label in labels.values { label.window.level = level }
+            updateBehavior()
         }
     }
-    private func behavior(fullscreen: Bool) -> NSWindow.CollectionBehavior {
-        [MissionControlTree.floatingLabelBehavior(inMissionControl: isBehindApps), .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
+    /// Also when Accessibility access may have been given or taken away.
+    private func updateBehavior() {
+        guard MissionControlTree.isInWindowManager else { return }
+        let isOpen = Self.isOpen(isBehindApps)
+        for label in labels.values {
+            let behavior = Self.behavior(inMissionControl: isOpen, fullscreen: label.isFullscreen)
+            if label.window.collectionBehavior != behavior { label.window.collectionBehavior = behavior }
+        }
+    }
+    private static func isOpen(_ isBehindApps: Bool) -> Bool? { isBehindApps || Accessibility.isTrusted ? isBehindApps : nil }
+    private static func behavior(inMissionControl isOpen: Bool?, fullscreen: Bool) -> NSWindow.CollectionBehavior {
+        [MissionControlTree.floatingLabelBehavior(inMissionControl: isOpen), .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
     }
     private var level: NSWindow.Level { isBehindApps ? DesktopLabelController.desktopLevel : Self.level }
 
@@ -269,6 +277,7 @@ final class SpaceSwitchHUD {
                 close(id)
             }
         }
+        updateBehavior()
         guard !isSuspended else { return }
         for space in spaces where wants(space.kind) && labels[space.id] == nil && !isShown(space.id) && !space.isCurrent {
             guard let screen = screens.screen(forDisplay: space.displayUUID) ?? NSScreen.main else { continue }
@@ -449,7 +458,7 @@ final class SpaceSwitchHUD {
         // were pulled over, with it they stayed).
         // Fullscreen app Spaces only admit .fullScreenAuxiliary windows (tested:
         // without it the window is put on Desktop 1 instead).
-        window.collectionBehavior = behavior(fullscreen: fullscreen)
+        window.collectionBehavior = Self.behavior(inMissionControl: Self.isOpen(isBehindApps), fullscreen: fullscreen)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false

@@ -25,6 +25,7 @@ final class SpaceLabelWindowTests: XCTestCase {
     func testLabelsAreTransientInMissionControlOnly() {
         XCTAssertEqual(MissionControlTree.floatingLabelBehavior(inMissionControl: false, isInWindowManager: true), .stationary)
         XCTAssertEqual(MissionControlTree.floatingLabelBehavior(inMissionControl: true, isInWindowManager: true), .transient)
+        XCTAssertEqual(MissionControlTree.floatingLabelBehavior(inMissionControl: nil, isInWindowManager: true), .transient, "can't be known")
         XCTAssertEqual(MissionControlTree.floatingLabelBehavior(inMissionControl: true, isInWindowManager: false), .stationary)
     }
 }

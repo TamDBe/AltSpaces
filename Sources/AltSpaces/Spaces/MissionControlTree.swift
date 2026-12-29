@@ -45,8 +45,9 @@ enum MissionControlTree {
     /// windows aren't shown. But only while it is open: when AltSpaces becomes the
     /// active app (arriving where its Settings window is, say), macOS pulls its
     /// transient windows onto the active Space, and names show that shouldn't.
-    static func floatingLabelBehavior(inMissionControl isOpen: Bool, isInWindowManager: Bool = isInWindowManager) -> NSWindow.CollectionBehavior {
-        isOpen && isInWindowManager ? .transient : .stationary
+    /// `isOpen` is nil if that can't be known (without Accessibility access).
+    static func floatingLabelBehavior(inMissionControl isOpen: Bool?, isInWindowManager: Bool = isInWindowManager) -> NSWindow.CollectionBehavior {
+        (isOpen ?? true) && isInWindowManager ? .transient : .stationary
     }
 
     /// The frame for such a window on `screen`, with a name `size` of the

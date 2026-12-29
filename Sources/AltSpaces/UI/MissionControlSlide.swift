@@ -7,6 +7,7 @@ import AppKit
 /// Space) and leaves our label windows where they are. So while it is open, each
 /// label's text follows its Space's wallpaper; the label window itself stays
 /// put, which keeps the text from showing on a neighbouring display.
+/// (Not on macOS 27: there the windows slide along in Mission Control too.)
 ///
 /// Picking a Space is different: there the Dock zooms that Space's windows in
 /// together, our labels included, so the text must stay where it is in its window.
@@ -31,7 +32,7 @@ final class MissionControlSlide {
     private var motions: [SkyLight.SpaceID: Motion] = [:]
 
     func start() {
-        guard link == nil else { return }
+        guard link == nil, !MissionControlTree.isInWindowManager else { return }
         motions = [:]
         findWallpapers()
         // In step with the screen: a plain timer drifts against it, so the

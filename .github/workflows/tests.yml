@@ -1,0 +1,27 @@
+# Runs the unit tests for every pull request, on macOS 26 and on 27 (the tests
+# of what only macOS 27 does are skipped on 26). It needs no secrets.
+name: Swift tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: swift test --disable-automatic-resolution

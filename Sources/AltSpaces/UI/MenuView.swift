@@ -46,8 +46,8 @@ struct MenuView: View {
             Divider()
 
             if !state.accessibilityTrusted {
-                Button("Allow Accessibility Access…") { Accessibility.requestIfNeeded() }
-                    .help("Needed for the names in Mission Control, the Space Switcher, and adding or closing Spaces")
+                Button("Allow Access…") { Accessibility.requestIfNeeded() }
+                    .help("Needed for the names in Mission Control, the Space Switcher, and adding or closing Spaces. Turn on AltSpaces in Privacy & Security → \(Accessibility.settingName).")
             }
             if updater.isEnabled {
                 Button("Check for Updates…") {

@@ -58,7 +58,7 @@ final class MenuBarNames {
             guard let content = window.contentView else { continue }
             MenuBarToolTip.set(on: window)
             var old = content.subviews.first { $0 is NameView } as? NameView
-            let display = Displays.uuid(of: Self.screen(of: window)) ?? ""
+            let display = Self.display(of: window) ?? ""
             let found = current?.first { $0.displayUUID.caseInsensitiveCompare(display) == .orderedSame }
             // Between displays: keep the name it has rather than show another's.
             if current != nil, found == nil, old?.text != nil { continue }
@@ -81,6 +81,27 @@ final class MenuBarNames {
         }
     }
 
+    /// The display whose menu bar the copy is for.
+    private static func display(of window: NSWindow) -> String? {
+        if MissionControlTree.isInWindowManager, let display = itemDisplay(of: window) { return display }
+        return Displays.uuid(of: screen(of: window))
+    }
+
+    /// On macOS 27 there is a copy for every display and Space, and those for a
+    /// menu bar that isn't in use lie outside all screens (measured on 27.3.1).
+    /// But each belongs to a status item that knows its display. `displays`: the
+    /// connected ones.
+    static func itemDisplay(of window: NSObject, among displays: [String] = NSScreen.screens.compactMap(Displays.uuid(of:))) -> String? {
+        func ask(_ object: NSObject, _ name: String) -> NSObject? {
+            let selector = NSSelectorFromString(name)
+            guard object.responds(to: selector) else { return nil }
+            return object.perform(selector)?.takeUnretainedValue() as? NSObject
+        }
+        guard let display = ask(window, "statusItem").flatMap({ ask($0, "_displayIdentifier") }) as? String,
+              displays.contains(where: { $0.caseInsensitiveCompare(display) == .orderedSame }) else { return nil }
+        return display
+    }
+
     /// Where the copy is by its frame: `window.screen` can lag behind a move.
     private static func screen(of window: NSWindow) -> NSScreen? {
         let center = NSPoint(x: window.frame.midX, y: window.frame.midY)
@@ -89,9 +110,9 @@ final class MenuBarNames {
 
     /// Whether the copy on the display with this point has a bubble.
     private static func bubbleCovers(_ point: NSPoint) -> Bool {
-        let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
+        let display = Displays.uuid(of: NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) })
         return NSApp.windows.contains { window in
-            isMenuBarCopy(window) && self.screen(of: window) == screen
+            isMenuBarCopy(window) && self.display(of: window) == display
                 && window.contentView?.subviews.contains { ($0 as? NameView)?.bubble != nil } ?? false
         }
     }

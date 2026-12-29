@@ -60,6 +60,14 @@ final class SpaceSwitchHUD {
     /// one Space (unlike desktop level).
     static let level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
 
+    /// While Mission Control is open on macOS 27: in front of app windows, its
+    /// thumbnails would leave some of those out (see floatingLabelFrame). The
+    /// names aren't shown there anyway.
+    var isBehindApps = false {
+        didSet { for label in labels.values where label.window.level != level { label.window.level = level } }
+    }
+    private var level: NSWindow.Level { isBehindApps ? DesktopLabelController.desktopLevel : Self.level }
+
     /// While true (e.g. Create Spaces Now has Mission Control open), Space
     /// changes are only tracked, never shown; `resume()` resyncs afterwards.
     private(set) var isSuspended = false
@@ -245,7 +253,7 @@ final class SpaceSwitchHUD {
         let displays = Set(spaces.map(\.displayUUID))
         active = active.filter { displays.contains($0.key) } // disconnected ones
         for (id, label) in labels {
-            if let space = live[id], wants(space.kind), isShown(id) || !screens.isAway(label.window, from: space) {
+            if let space = live[id], wants(space.kind), isShown(id) || !screens.isAway(label.window.frame, from: space) {
                 label.model.name = store.displayName(for: space)
                 label.model.style = store.style(for: space)
             } else {
@@ -319,6 +327,16 @@ final class SpaceSwitchHUD {
     /// Displays changed: rebuild.
     func reset() { removeAll() }
 
+    /// The names' size or place changed.
+    func layOut() {
+        for label in labels.values { if let screen = label.window.screen { layOut(label.window, on: screen) } }
+    }
+    private func layOut(_ window: NSWindow, on screen: NSScreen) {
+        guard MissionControlTree.isInWindowManager else { return }
+        let settings = SettingsStore.shared
+        MissionControlTree.layOutFloatingLabel(window, on: screen.frame, size: settings.flashSize, position: settings.desktopPosition.yFraction)
+    }
+
     // MARK: Showing and hiding
 
     private func show(_ label: Label) {
@@ -372,6 +390,12 @@ final class SpaceSwitchHUD {
         Self.log.notice("label for space=\(id, privacy: .public) was on \(owners, privacy: .public); moved=\(moved, privacy: .public)")
     }
 
+    /// Our window on a Space.
+    func window(on id: SkyLight.SpaceID) -> CGWindowID? { labels[id].map { CGWindowID($0.window.windowNumber) } }
+
+    /// The Space went to another display: its label there is made anew.
+    func moved(_ id: SkyLight.SpaceID) { close(id) }
+
     private func close(_ id: SkyLight.SpaceID) {
         guard let label = labels.removeValue(forKey: id) else { return }
         label.fadeWork?.cancel()
@@ -409,14 +433,14 @@ final class SpaceSwitchHUD {
         let model = SpaceSwitchHUDModel(name: name)
         let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.level = Self.level
+        window.level = level
         // No .canJoinAllSpaces: the window must belong to this Space only.
         // .stationary keeps macOS from dragging it to the active Space when
         // AltSpaces becomes the active app (tested: floating windows without it
         // were pulled over, with it they stayed).
         // Fullscreen app Spaces only admit .fullScreenAuxiliary windows (tested:
         // without it the window is put on Desktop 1 instead).
-        window.collectionBehavior = [.stationary, .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
+        window.collectionBehavior = [MissionControlTree.floatingLabelBehavior, .ignoresCycle, fullscreen ? .fullScreenAuxiliary : .fullScreenNone]
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
@@ -430,8 +454,10 @@ final class SpaceSwitchHUD {
         container.addSubview(host)
         window.contentView = container
         window.setFrame(screen.frame, display: false)
+        layOut(window, on: screen)
         window.alphaValue = alpha
         window.orderFrontRegardless()
+        SpaceLabelWindow.bind(window)
         guardDrift(window, space: id)
         return Label(window: window, model: model, isFullscreen: fullscreen)
     }

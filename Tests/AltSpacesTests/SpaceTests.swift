@@ -18,6 +18,18 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(plan.absent, [3, 4])
     }
 
+    /// Measured on macOS 27.3.1: positions are centers.
+    func testGoldenGateThumbnailFrames() {
+        let raw = CGRect(x: 178.5, y: 95.5, width: 169, height: 129)
+        XCTAssertEqual(MissionControlTree.thumbnailFrame(raw, in: CGRect(x: 0, y: 0, width: 1728, height: 164)),
+                       CGRect(x: 94, y: 31, width: 169, height: 129))
+        let title = MissionControlTree.thumbnailFrame(CGRect(x: 515.5, y: -0.5, width: 169, height: 129),
+                                                      in: CGRect(x: 0, y: 0, width: 1728, height: 72))
+        XCTAssertEqual(title.midX, 515.5)
+        XCTAssertLessThanOrEqual(title.height, BarItem.collapsedHeight)
+        XCTAssertTrue(CGRect(x: 0, y: 0, width: 1728, height: 72).contains(title))
+    }
+
     func testLegacyListDefaultsToMainDisplay() throws {
         let json = #"{"id":"00000000-0000-0000-0000-000000000001","name":"Writing"}"#
         let entry = try JSONDecoder().decode(DefaultSpace.self, from: Data(json.utf8))

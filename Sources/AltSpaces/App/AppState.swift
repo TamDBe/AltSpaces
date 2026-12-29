@@ -11,6 +11,9 @@ final class AppState: ObservableObject {
     let missionControlLabel = MissionControlLabel()
     let spaceSwitcher = SpaceSwitcherController()
     let missionControlSlide = MissionControlSlide()
+    /// The names in Mission Control's thumbnails on macOS 27.
+    let thumbnailNames = ThumbnailNames()
+    private let spaceMoves = SpaceMoves()
     private let menuBarNames: MenuBarNames
     private let menuBarRightClick = MenuBarRightClick()
     private let menuBarToolTip = MenuBarToolTip()
@@ -28,7 +31,11 @@ final class AppState: ObservableObject {
         menuBarNames = MenuBarNames(monitor: monitor, store: store)
         flashCoordinator = SwitchFlashCoordinator(store: store, hud: switchHUD, screens: desktopLabels)
         provisioner = SpaceProvisioner(monitor: monitor, store: store)
-        missionControlLabel.workingDisplay = { [weak self] in self?.monitor.current?.displayUUID }
+        missionControlLabel.workingDisplay = { [weak self] in
+            // Going to another display changes no Space, so nothing refreshed the
+            // monitor. (Before macOS 27 the shortcut does, unless it's open already.)
+            MissionControlTree.isInWindowManager ? self?.monitor.snapshot().current?.displayUUID : self?.monitor.current?.displayUUID
+        }
         missionControlLabel.screenForDisplay = { [weak self] in self?.desktopLabels.screen(forDisplay: $0) }
         missionControlLabel.spacesForBars = { [weak self] in
             guard let self else { return [] }
@@ -42,25 +49,42 @@ final class AppState: ObservableObject {
             guard let self else { return }
             self.flashCoordinator.willRevealDesktops(on: displays, spaces: self.monitor.spaces)
         }
+        thumbnailNames.screenForDisplay = { [weak self] in self?.desktopLabels.screen(forDisplay: $0) }
+        thumbnailNames.spaces = { [weak self] in self?.monitor.snapshot().spaces ?? [] }
+        thumbnailNames.name = { [weak self] in (self?.store.displayName(for: $0) ?? "", self?.store.style(for: $0)) }
+        thumbnailNames.isMissionControlOpen = { [weak self] in self?.missionControlLabel.isOpen ?? false }
+        missionControlLabel.windowsCreated = { [weak self] in self?.thumbnailNames.checkSoon() }
+        missionControlLabel.revealsName = { [weak self] in self?.thumbnailNames.reveal(on: $0) ?? {} }
+        missionControlLabel.hideName = { [weak self] in self?.thumbnailNames.hide(on: $0) }
         switchHUD.isMissionControlOpen = { [weak self] in self?.missionControlLabel.isOpen ?? false }
         // A Space added in Mission Control gets its labels right away, to slide
         // in with it when you go there next.
         missionControlLabel.spacesChanged = { [weak self] in
             guard let self, !self.provisioner.isRunning else { return }
+            self.thumbnailNames.update()
             let (spaces, current) = self.monitor.snapshot()
             self.desktopLabels.update(spaces: spaces, current: current, store: self.store)
             self.flashCoordinator.spacesDidChange(spaces)
         }
+        missionControlLabel.thumbnailGrabbed = { [weak self] isGrabbed in
+            guard let self else { return }
+            guard isGrabbed else { self.spaceMoves.end(); return }
+            guard !self.provisioner.isRunning else { return }
+            self.spaceMoves.begin(self.labelWindows())
+        }
+        spaceMoves.onMove = { [weak self] in self?.spaceMoved($0) }
         missionControlLabel.didNotOpen = { [weak self] in self?.flashCoordinator.willNotRevealDesktops() }
         missionControlLabel.start()
         menuBarRightClick.start()
         menuBarToolTip.start()
         spaceSwitcher.isMissionControlOpen = { [weak self] in self?.missionControlLabel.isOpen ?? false }
+        spaceSwitcher.willStep = { SpaceSwitcher.handOver() }
         spaceSwitcher.willOpen = { [weak self] in self?.monitor.refresh() } // which display has focus
         missionControlLabel.didOpen = { [weak self] in
             self?.flashCoordinator.missionControlDidOpen()
             self?.spaceSwitcher.missionControlDidOpen()
             self?.missionControlSlide.start()
+            if MissionControlTree.isInWindowManager { self?.switchHUD.isBehindApps = true }
         }
         missionControlSlide.isPaused = { [weak self] in self?.missionControlLabel.awaitsThumbnails ?? false }
         missionControlSlide.labels = { [weak self] in
@@ -69,6 +93,7 @@ final class AppState: ObservableObject {
         missionControlLabel.didClose = { [weak self] in
             self?.spaceSwitcher.missionControlDidClose()
             self?.missionControlSlide.stop()
+            if MissionControlTree.isInWindowManager { self?.switchHUD.isBehindApps = false }
             self?.flashCoordinator.missionControlDidClose()
             // Spaces may have been added or removed there: give new ones their
             // labels once macOS reports the current Space reliably again.
@@ -135,6 +160,14 @@ final class AppState: ObservableObject {
                 self?.updateDesktopLabels() // adds or drops fullscreen apps' labels
             }
             .store(in: &cancellables)
+        if MissionControlTree.isInWindowManager { // the arrival labels' windows are as small as the names allow
+            settings.$desktopPosition.map { _ in }
+                .merge(with: settings.$flashSize.map { _ in })
+                .dropFirst(2)
+                .receive(on: RunLoop.main) // after the new value is stored
+                .sink { [weak self] in self?.switchHUD.layOut() }
+                .store(in: &cancellables)
+        }
         settings.$desktopLabelOverFullscreen
             .dropFirst()
             .receive(on: RunLoop.main) // after the new value is stored
@@ -172,7 +205,13 @@ final class AppState: ObservableObject {
                 guard let self else { return }
                 self.desktopLabels.update(spaces: spaces, current: current, store: self.store)
                 self.flashCoordinator.spacesDidChange(spaces)
+                self.thumbnailNames.start() // once there are Spaces and screens
+                self.thumbnailNames.update()
             }
+            .store(in: &cancellables)
+        settings.objectWillChange
+            .debounce(for: .milliseconds(100), scheduler: RunLoop.main) // sliders send many
+            .sink { [weak self] _ in self?.thumbnailNames.update() }
             .store(in: &cancellables)
         store.$profiles
             .dropFirst()
@@ -212,9 +251,32 @@ final class AppState: ObservableObject {
         accessibilityTrusted = Accessibility.isTrusted
     }
 
+    /// Our windows on every Space.
+    private func labelWindows() -> [SkyLight.SpaceID: [CGWindowID]] {
+        Dictionary(uniqueKeysWithValues: monitor.snapshot().spaces.map { space in
+            (space.id, thumbnailNames.windows(on: space.id) + [desktopLabels.window(on: space.id), switchHUD.window(on: space.id)].compactMap { $0 })
+        })
+    }
+
+    /// macOS 27: a Space was dropped on another display in Mission Control.
+    private func spaceMoved(_ id: SkyLight.SpaceID) {
+        desktopLabels.moved(id)
+        switchHUD.moved(id)
+        thumbnailNames.moved(id)
+        // The large labels are not in the thumbnails: they can wait until it has landed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.missionControlLabel.spacesChanged()
+                self.spaceMoves.setLabels(self.labelWindows())
+            }
+        }
+    }
+
     private func updateDesktopLabels() {
         desktopLabels.update(spaces: monitor.spaces, current: monitor.current, store: store)
         flashCoordinator.spacesDidChange(monitor.spaces) // names and styles
         missionControlLabel.refresh()
+        thumbnailNames.update()
     }
 }

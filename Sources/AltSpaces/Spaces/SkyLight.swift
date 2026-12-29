@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import QuartzCore
+import os
 
 /// Thin, defensive bindings to the private SkyLight (CGS/SLS) window-server API.
 ///
@@ -67,6 +68,45 @@ enum SkyLight {
         }, 1327, nil)
     }
 
+    @MainActor private static var desktopEvent: ((SpaceID, Bool) -> Void)?
+    private static let desktopProc: NotifyProc = { event, data, length, _, _ in
+        guard let data, length >= 8 else { return }
+        let id = data.loadUnaligned(as: UInt64.self), isNew = event == 1327
+        // Mission Control's own Spaces are of other types.
+        if isNew, spaceTypeFn?(connection, id) != 0 { return }
+        let tell: @Sendable () -> Void = { MainActor.assumeIsolated { SkyLight.desktopEvent?(id, isNew) } }
+        if Thread.isMainThread { tell() } else { DispatchQueue.main.async(execute: tell) }
+    }
+    private typealias SpaceTypeFn = @convention(c) (ConnectionID, SpaceID) -> Int32
+    private static let spaceTypeFn = symbol("SLSSpaceGetType", as: SpaceTypeFn.self)
+
+    /// Calls `handler` the moment a desktop was added (true) or any Space was
+    /// removed (false): before Mission Control shows it.
+    @MainActor static func onDesktopEvent(_ handler: @escaping (SpaceID, Bool) -> Void) {
+        let first = desktopEvent == nil
+        desktopEvent = handler
+        guard first, let registerNotifyFn else { return }
+        _ = registerNotifyFn(connection, desktopProc, 1327, nil)
+        _ = registerNotifyFn(connection, desktopProc, 1328, nil)
+    }
+
+    @MainActor private static var windowCreated: (() -> Void)?
+
+    /// Calls `handler` after any app made windows, once for a bunch of them.
+    @MainActor static func onWindowCreated(_ handler: @escaping () -> Void) {
+        let first = windowCreated == nil
+        windowCreated = handler
+        guard first, let registerNotifyFn else { return }
+        _ = registerNotifyFn(connection, { _, _, _, _, _ in
+            guard !SkyLight.windowsPending.withLock({ pending in defer { pending = true }; return pending }) else { return }
+            DispatchQueue.main.async {
+                SkyLight.windowsPending.withLock { $0 = false }
+                MainActor.assumeIsolated { SkyLight.windowCreated?() }
+            }
+        }, 1325, nil)
+    }
+    private static let windowsPending = OSAllocatedUnfairLock(initialState: false)
+
     // MARK: - Reads
 
     /// Raw `SLSCopyManagedDisplaySpaces` output: one dictionary per display with
@@ -82,6 +122,24 @@ enum SkyLight {
         guard let fn = getCurrentSpaceFn else { return nil }
         let id = fn(connection, displayUUID as CFString)
         return id == 0 ? nil : id
+    }
+
+    private typealias WindowFrameFn = @convention(c) (ConnectionID, CGWindowID, UnsafeMutablePointer<CGRect>) -> Int32
+    private static let windowFrameFn = symbol("SLSGetScreenRectForWindow", as: WindowFrameFn.self)
+
+    /// Where a window is, from the top left. The quickest there is to ask.
+    static func frame(ofWindow id: CGWindowID) -> CGRect? {
+        var frame = CGRect.zero
+        guard let windowFrameFn, windowFrameFn(connection, id, &frame) == 0 else { return nil }
+        return frame
+    }
+
+    private typealias DisplayForSpaceFn = @convention(c) (ConnectionID, SpaceID) -> Unmanaged<CFString>?
+    private static let displayForSpaceFn = symbol("SLSCopyManagedDisplayForSpace", as: DisplayForSpaceFn.self)
+
+    /// The UUID of the display a Space is on, sooner than managedDisplaySpaces tells.
+    static func display(ofSpace id: SpaceID) -> String? {
+        displayForSpaceFn?(connection, id)?.takeRetainedValue() as String?
     }
 
     /// Spaces a set of windows belong to. Mask 0x7 = all spaces (current, other, user).
@@ -101,6 +159,75 @@ enum SkyLight {
         guard let fn = moveWindowsFn else { return false }
         fn(connection, [NSNumber(value: windowID)] as CFArray, space)
         return spaces(forWindows: [windowID]) == [space]
+    }
+
+    /// Moves several of AltSpaces' own windows to a Space at once, unchecked.
+    static func moveWindows(_ windowIDs: [CGWindowID], toSpace space: SpaceID) {
+        moveWindowsFn?(connection, windowIDs.map { NSNumber(value: $0) } as CFArray, space)
+    }
+
+    private typealias SetTransformFn = @convention(c) (ConnectionID, CGWindowID, CGAffineTransform) -> Int32
+    private static let setTransformFn = symbol("SLSSetWindowTransform", as: SetTransformFn.self)
+    private typealias SetTagsFn = @convention(c) (ConnectionID, CGWindowID, UnsafeMutablePointer<UInt64>, Int32) -> Int32
+    private static let setTagsFn = symbol("SLSSetWindowTags", as: SetTagsFn.self)
+
+    /// Shows AltSpaces' own window elsewhere than where it is. macOS 27 draws the
+    /// thumbnails in Mission Control from where windows are, so one shown far
+    /// away is in its Space's thumbnail and nowhere else.
+    @discardableResult
+    static func setTransform(_ transform: CGAffineTransform, ofWindow id: CGWindowID) -> Bool {
+        setTransformFn?(connection, id, transform) == 0
+    }
+
+    private typealias TransactionCreateFn = @convention(c) (ConnectionID) -> Unmanaged<CFTypeRef>?
+    private typealias TransactionTransformFn = @convention(c) (CFTypeRef, CGWindowID, Int32, Int32, CGAffineTransform) -> Int32
+    private typealias TransactionCommitFn = @convention(c) (CFTypeRef, Int32) -> Int32
+    private static let transactionCreateFn = symbol("SLSTransactionCreate", as: TransactionCreateFn.self)
+    private static let transactionTransformFn = symbol("SLSTransactionSetWindowTransform", as: TransactionTransformFn.self)
+    private static let transactionCommitFn = symbol("SLSTransactionCommit", as: TransactionCommitFn.self)
+
+    /// The same for several windows, all in one frame if possible.
+    static func setTransforms(_ transforms: [(CGWindowID, CGAffineTransform)]) {
+        guard let transactionTransformFn, let transactionCommitFn,
+              let transaction = transactionCreateFn?(connection)?.takeRetainedValue() else {
+            for (id, transform) in transforms { setTransform(transform, ofWindow: id) }
+            return
+        }
+        for (id, transform) in transforms { _ = transactionTransformFn(transaction, id, 0, 0, transform) }
+        _ = transactionCommitFn(transaction, 0)
+    }
+
+    /// AltSpaces' own window goes when its Space is closed. (Others are moved to
+    /// a desktop that stays, for all to see.) Call it once the window is on screen.
+    static func bindToSpace(_ id: CGWindowID) {
+        var tag: UInt64 = 1 << 48
+        _ = setTagsFn?(connection, id, &tag, 64)
+    }
+
+    /// Whether it does (for tests).
+    static func isBoundToSpace(_ id: CGWindowID) -> Bool {
+        var tags: UInt64 = 0
+        guard let getTagsFn, getTagsFn(connection, id, &tags, 64) == 0 else { return false }
+        return tags & 1 << 48 != 0
+    }
+    private typealias GetTagsFn = @convention(c) (ConnectionID, CGWindowID, UnsafeMutablePointer<UInt64>, Int32) -> Int32
+    private static let getTagsFn = symbol("SLSGetWindowTags", as: GetTagsFn.self)
+
+    /// A Space of the window server's own that is never shown.
+    private static let hiddenSpace: SpaceID = {
+        guard addWindowsFn != nil,
+              let create = symbol("SLSSpaceCreate", as: SpaceCreateFn.self),
+              let setLevel = symbol("SLSSpaceSetAbsoluteLevel", as: SpaceLevelFn.self) else { return 0 }
+        let id = create(connection, 1, nil)
+        if id != 0 { _ = setLevel(connection, id, -1) }
+        return id
+    }()
+
+    /// Takes AltSpaces' own windows off all desktops, out of sight.
+    @discardableResult
+    static func hideWindows(_ windowIDs: [CGWindowID]) -> Bool {
+        guard hiddenSpace != 0, let addWindowsFn else { return false }
+        return addWindowsFn(connection, hiddenSpace, windowIDs.map { NSNumber(value: $0) } as CFArray, 0x7) == 0
     }
 
     private typealias SpaceCreateFn = @convention(c) (ConnectionID, Int32, CFDictionary?) -> SpaceID

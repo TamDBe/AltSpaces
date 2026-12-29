@@ -11,7 +11,8 @@ import os
 /// "Move left/right a space" (Ctrl+←/→, on by default).
 ///
 /// Those step through the Spaces of the display the pointer is on. For another
-/// display it swipes there instead, which leaves the pointer where it is.
+/// display it swipes there instead, which leaves the pointer where it is. macOS 27
+/// ignores such swipes, so there it picks the Space in Mission Control.
 @MainActor
 enum SpaceSwitcher {
     private static let log = Logger(subsystem: "app.altspaces.AltSpaces", category: "switch")
@@ -20,32 +21,54 @@ enum SpaceSwitcher {
 
     /// `reload` reads the Spaces again, to see where a swipe ended up.
     static func switchTo(_ target: SpaceInfo, in spaces: [SpaceInfo], reload: @escaping () -> [SpaceInfo]) {
+        guard MissionControlTree.isInWindowManager else {
+            _ = start(target, in: spaces, reload: reload)
+            return
+        }
+        requests.begin { isLate in start(target, in: isLate ? reload() : spaces, reload: reload) }
+    }
+
+    /// macOS 27: the user is choosing a Space in Mission Control. That counts now.
+    static func handOver() { requests.handOver() }
+
+    private static let requests = SwitchRequests()
+
+    /// Returns what's left to do, for `requests`.
+    private static func start(_ target: SpaceInfo, in spaces: [SpaceInfo], reload: @escaping () -> [SpaceInfo]) -> SwitchRequests.Work? {
         let onDisplay = spaces.filter { $0.displayUUID == target.displayUUID }
         guard let from = onDisplay.firstIndex(where: { $0.isCurrent }),
               let to = onDisplay.firstIndex(where: { $0.id == target.id }), from != to
-        else { return }
+        else { return nil }
 
         if target.kind == .desktop, let direct = shortcut(id: 118 + target.index - 1), target.index <= 16 {
             log.notice("switch to desktop \(target.index, privacy: .public) via its shortcut")
             post(direct)
-            return
+            return nil
         }
         let delta = to - from
         if let area = displayArea(target.displayUUID), let pointer = CGEvent(source: nil)?.location, !area.contains(pointer) {
+            if MissionControlTree.isInWindowManager {
+                return { request in
+                    if await SpaceProvisioner.selectInMissionControl(target, for: request, reload: reload) || request.isCancelled { return }
+                    log.error("Mission Control did not switch to the requested Space")
+                    NSSound.beep()
+                }
+            }
             swipe(to: target, steps: delta, at: CGPoint(x: area.midX, y: area.midY), reload: reload)
-            return
+            return nil
         }
         let step = shortcut(id: delta < 0 ? 79 : 81, fallback: Shortcut(
             keyCode: delta < 0 ? 123 : 124, flags: [.maskControl, .maskSecondaryFn]))
         guard let step else {
             log.notice("switch: Move left/right a space shortcuts are turned off")
             NSSound.beep()
-            return
+            return nil
         }
         log.notice("switch: \(abs(delta), privacy: .public) step(s) \(delta < 0 ? "left" : "right", privacy: .public)")
         for i in 0..<abs(delta) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12 + Double(i) * 0.12) { post(step) }
         }
+        return nil
     }
 
     // MARK: Another display

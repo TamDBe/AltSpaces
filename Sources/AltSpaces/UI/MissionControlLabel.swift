@@ -9,8 +9,9 @@ import os
 /// Detection: the Dock posts accessibility notifications when Mission Control
 /// opens ("AXExposeShowAllWindows") and closes ("AXExposeExit"). If those can't
 /// be observed, fall back to watching for the Dock's full-screen Mission Control
-/// window (layer 18), which only exists while it is open. On macOS 27 there are
-/// no notifications: Mission Control is open while WindowManager has a Spaces bar.
+/// window (layer 18), which only exists while it is open. On macOS 27 Mission
+/// Control is open while WindowManager has a Spaces bar. When to look is told by
+/// new windows and by WindowManager (see MissionControlAnnouncements).
 ///
 /// The Dock only says so once its opening animation is over, though. The window
 /// server tells right as it starts (see openEarly), so names come in with the bar.
@@ -129,17 +130,14 @@ final class MissionControlLabel {
         pollTimer?.invalidate()
         pollTimer = nil
         if MissionControlTree.isInWindowManager {
-            // Nothing tells (the Dock accepts an observer, then stays silent),
-            // but Mission Control opens with new windows. The timer is for
-            // when that goes unnoticed.
+            // The Dock accepts an observer, then stays silent. Mission Control
+            // opens with new windows, and WindowManager announces it, which isn't
+            // documented. The timer runs until it has, and again if it fails to.
             SkyLight.onWindowCreated { [weak self] in
                 self?.lookForSpacesBar()
                 self?.windowsCreated()
             }
-            pollTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.lookForSpacesBar() }
-            }
-            pollTimer?.tolerance = 0.05
+            listen()
             return
         }
         guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
@@ -172,6 +170,55 @@ final class MissionControlLabel {
                 MainActor.assumeIsolated { self?.poll() }
             }
         }
+    }
+
+    private var announcements: MissionControlAnnouncements?
+    /// The WindowManager that was asked to announce them, whether it does or not.
+    private var listenedTo: pid_t?
+    private var trust = MissionControlAnnouncements.Trust()
+    /// When Mission Control was last seen to open.
+    private var openedAt: CFTimeInterval = 0
+
+    /// macOS 27: (re)starts listening to WindowManager. Until that has proven to
+    /// work, looks for Mission Control all the time as well.
+    private func listen() {
+        announcements?.stop()
+        announcements = nil
+        trust = .init()
+        updatePolling()
+        guard let owner = MissionControlTree.owner else { return }
+        listenedTo = owner.processIdentifier
+        guard Accessibility.isTrusted else { return } // attachOnceAllowed comes back here
+        announcements = MissionControlAnnouncements(of: owner) { [weak self] event in
+            guard let self else { return }
+            self.trust.heard(event, at: CACurrentMediaTime())
+            self.updatePolling()
+            // It may be told before the bar is there.
+            self.announcedOpen = event == .opens
+            if event == .opens { self.lookAnnounced(until: CACurrentMediaTime() + 1) }
+        }
+    }
+
+    private var announcedOpen = false
+
+    private func lookAnnounced(until end: CFTimeInterval) {
+        guard announcedOpen, !isOpen, CACurrentMediaTime() < end else { announcedOpen = false; return }
+        lookForSpacesBar()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            MainActor.assumeIsolated { self?.lookAnnounced(until: end) }
+        }
+    }
+
+    private func updatePolling() {
+        guard trust.isEarned == (pollTimer != nil) else { return }
+        Self.log.notice("looking for Mission Control all the time: \(!self.trust.isEarned, privacy: .public)")
+        pollTimer?.invalidate()
+        pollTimer = nil
+        guard !trust.isEarned else { return }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookForSpacesBar() }
+        }
+        pollTimer?.tolerance = 0.05
     }
 
     /// Open, but the Dock hasn't said so yet.
@@ -210,10 +257,11 @@ final class MissionControlLabel {
     /// WindowManager, kept between looks; looked up again after it restarts.
     private var watchedRoot: AXUIElement?
 
-    /// Runs all the time on macOS 27, so it asks one thing only: WindowManager
+    /// May run all the time on macOS 27, so it asks one thing only: WindowManager
     /// has no accessibility elements at all while Mission Control is closed.
     private func lookForSpacesBar() {
         guard !isOpen, !awaitsGone else { return }
+        if let owner = MissionControlTree.owner, owner.processIdentifier != listenedTo { listen() } // it restarted
         if watchedRoot == nil { watchedRoot = MissionControlTree.root }
         guard let root = watchedRoot else { return }
         guard let count = MissionControlTree.childCount(of: root) else { watchedRoot = nil; return }
@@ -541,6 +589,11 @@ final class MissionControlLabel {
         awaitsConfirmation = false
         let since = openingSince
         openingSince = nil
+        if open, !wasOpen { openedAt = CACurrentMediaTime() }
+        if wasOpen, !open, MissionControlTree.isInWindowManager {
+            trust.closed(opened: openedAt)
+            updatePolling()
+        }
         if wasOpen && !open { didClose() }
         guard open else {
             hide()

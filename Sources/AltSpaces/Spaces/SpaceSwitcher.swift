@@ -22,6 +22,7 @@ enum SpaceSwitcher {
     /// `reload` reads the Spaces again, to see where a swipe ended up.
     static func switchTo(_ target: SpaceInfo, in spaces: [SpaceInfo], reload: @escaping () -> [SpaceInfo]) {
         guard MissionControlTree.isInWindowManager else {
+            swiping?.cancel()
             _ = start(target, in: spaces, reload: reload)
             return
         }
@@ -40,7 +41,7 @@ enum SpaceSwitcher {
               let to = onDisplay.firstIndex(where: { $0.id == target.id }), from != to
         else { return nil }
 
-        if target.kind == .desktop, let direct = shortcut(id: 118 + target.index - 1), target.index <= 16 {
+        if let direct = desktopShortcut(for: target) {
             log.notice("switch to desktop \(target.index, privacy: .public) via its shortcut")
             post(direct)
             return nil
@@ -89,6 +90,7 @@ enum SpaceSwitcher {
             for attempt in 0..<3 {
                 log.notice("switch: \(left, privacy: .public) step(s) on another display, by swipe, attempt \(attempt, privacy: .public)")
                 for _ in 0..<abs(left) {
+                    guard !Task.isCancelled else { return }
                     await swipeOnce(left * direction > 0 ? 1 : -1, at: point)
                     try? await Task.sleep(for: .milliseconds(60))
                 }
@@ -138,6 +140,21 @@ enum SpaceSwitcher {
     }
 
     // MARK: Shortcuts
+
+    private static func desktopShortcut(for space: SpaceInfo) -> Shortcut? {
+        guard space.kind == .desktop, (1...16).contains(space.index) else { return nil }
+        return shortcut(id: 118 + space.index - 1)
+    }
+
+    /// "⌃1" and so on, only if that shortcut is on and still the usual one.
+    static func desktopShortcutHint(for space: SpaceInfo) -> String? {
+        let digitKeys: [CGKeyCode] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
+        let modifiers: CGEventFlags = [.maskControl, .maskAlternate, .maskShift, .maskCommand]
+        guard (1...10).contains(space.index), let shortcut = desktopShortcut(for: space),
+              shortcut.keyCode == digitKeys[space.index - 1],
+              shortcut.flags.intersection(modifiers) == .maskControl else { return nil }
+        return "⌃\(space.index % 10)"
+    }
 
     /// Reads a Mission Control shortcut from com.apple.symbolichotkeys. Returns
     /// nil when it's turned off; `fallback` when the user never changed it.

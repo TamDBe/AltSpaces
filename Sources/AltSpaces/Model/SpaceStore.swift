@@ -69,6 +69,9 @@ struct SpaceProfile: Codable, Hashable {
 final class SpaceStore: ObservableObject {
     @Published private(set) var profiles: [String: SpaceProfile] = [:]
 
+    @Published private(set) var readError: String?
+    @Published private(set) var writeError: String?
+
     static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("AltSpaces", isDirectory: true)
 
@@ -98,17 +101,21 @@ final class SpaceStore: ObservableObject {
         }
     }
 
-    func update(_ space: SpaceInfo, name: String, style: SpaceStyle?) {
-        profiles[space.uuid] = SpaceProfile(
+    @discardableResult
+    func update(_ space: SpaceInfo, name: String, style: SpaceStyle?) -> Bool {
+        guard readError == nil else { return false }
+        var updated = profiles
+        updated[space.uuid] = SpaceProfile(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             style: style?.isDefault == true ? nil : style
         )
-        save()
+        return save(updated)
     }
 
     /// Apply a whole list as one published change and one atomic file write.
     func apply(_ entries: [DefaultSpace], to desktops: [SpaceInfo], using plan: DefaultSpacePlan,
                overwrite: Bool) -> Int {
+        guard readError == nil else { return 0 }
         var updated = profiles
         var count = 0
         for pair in plan.pairs {
@@ -130,11 +137,7 @@ final class SpaceStore: ObservableObject {
                 count += 1
             }
         }
-        if count > 0 {
-            profiles = updated
-            save()
-        }
-        return count
+        return count > 0 && save(updated) ? count : 0
     }
 
     func style(for space: SpaceInfo) -> SpaceStyle? {
@@ -150,22 +153,32 @@ final class SpaceStore: ObservableObject {
     // MARK: - Persistence
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([String: SpaceProfile].self, from: data)
-        else { return }
-        profiles = decoded
+        do {
+            let data = try Data(contentsOf: fileURL)
+            profiles = try JSONDecoder().decode([String: SpaceProfile].self, from: data)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // No saved names yet.
+        } catch {
+            readError = "AltSpaces couldn’t open spaces.json. Your saved file is protected. Restore it in Application Support/AltSpaces and relaunch AltSpaces."
+            NSLog("AltSpaces: failed to load spaces.json: \(error)")
+        }
     }
 
-    private func save() {
+    private func save(_ updated: [String: SpaceProfile]) -> Bool {
         do {
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
             )
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(profiles).write(to: fileURL, options: .atomic)
+            try encoder.encode(updated).write(to: fileURL, options: .atomic)
+            profiles = updated
+            writeError = nil
+            return true
         } catch {
+            writeError = "AltSpaces couldn’t save your changes. Check that Application Support/AltSpaces is writable and try again."
             NSLog("AltSpaces: failed to save spaces.json: \(error)")
+            return false
         }
     }
 }

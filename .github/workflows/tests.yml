@@ -1,15 +1,18 @@
-# Runs the unit tests for every pull request, on macOS 26 and on 27 (the tests
-# of what only macOS 27 does are skipped on 26). It needs no secrets.
+# Runs the unit tests for every pull request and before every release, on macOS 26
+# and on 27 (the tests of what only macOS 27 does are skipped on 26). It needs no
+# secrets.
 name: Swift tests
 
 on:
   pull_request:
+  workflow_call: # from release.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  # A new push replaces a pull request's run. Releases never cancel each other's.
+  group: tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:

@@ -4,7 +4,7 @@ Alt+Tab, but for macOS Spaces. Flip between desktops with **⌥ Tab** and give e
 
 ## Install
 
-[Download the latest release](https://github.com/TamDBe/AltSpaces/releases/latest) or run `brew install --cask tamdbe/tap/altspaces`. Requires macOS 14 or later. To enable switching and Mission Control names, open the AltSpaces menu and choose **Allow Accessibility Access…**.
+[Download the latest release](https://github.com/TamDBe/AltSpaces/releases/latest) or run `brew install --cask tamdbe/tap/altspaces`. Requires macOS 26 Tahoe or later. On first launch, AltSpaces explains the access it needs for switching and Mission Control names. You can also choose **Allow Access…** from the AltSpaces menu later.
 
 ## 1. Space Switcher
 
@@ -26,6 +26,9 @@ Keep track of your spaces as you swipe through them. Turn on **Show Desktop Labe
 
 ## Troubleshooting
 
-- **⌥ Tab does nothing.** In **Settings → Switcher**, turn on **Space Switcher** and check the selected shortcut. If the AltSpaces menu shows **Allow Access…**, select it and enable AltSpaces in the System Settings page that opens. In Privacy & Security, that page is **Accessibility** up to macOS 26, **Device Control and Data Access** on macOS 27.0 to 27.2, and **System & App Protection Override** from macOS 27.3, where AltSpaces needs access to all apps.
+- **⌥ Tab does nothing.** In **Settings → Switcher**, turn on **Space Switcher** and check the selected shortcut. If the AltSpaces menu shows **Allow Access…**, select it and enable AltSpaces in the System Settings page that opens. In Privacy & Security, that page is **Accessibility** on macOS 26, **Device Control and Data Access** on macOS 27.0 to 27.2, and **System & App Protection Override** from macOS 27.3, where AltSpaces needs access to all apps.
 - **Names are missing in Mission Control.** Check Accessibility access and turn on **Show Space names in Mission Control** in **Settings → Switcher**. For full-screen apps, also turn on **Show full-screen app names**.
-- **Mission Control names look slightly out of place.** Label placement was tested on macOS 26 Tahoe and may be slightly off on macOS 14 Sonoma or macOS 15 Sequoia. You can still use **Show Desktop Label** to see the current Space’s name.
+
+## Project information
+
+[Privacy](docs/PRIVACY.md) · [Report a bug](https://github.com/TamDBe/AltSpaces/issues/new?template=bug_report.md)

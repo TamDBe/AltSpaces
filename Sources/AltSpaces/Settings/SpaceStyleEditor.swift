@@ -209,8 +209,14 @@ enum SpaceStyleEditorWindow {
             placeholder: store.defaultName(for: space),
             style: store.style(for: space),
             onDone: { name, style in
-                store.update(space, name: name, style: style)
-                close()
+                if store.update(space, name: name, style: style) {
+                    close()
+                } else if let message = store.readError ?? store.writeError {
+                    let alert = NSAlert()
+                    alert.messageText = "Couldn’t save Space"
+                    alert.informativeText = message
+                    if let window { alert.beginSheetModal(for: window) }
+                }
             },
             onCancel: close)
         let host = NSHostingController(rootView: editor)

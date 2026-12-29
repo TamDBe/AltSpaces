@@ -95,7 +95,7 @@ final class SpaceSwitcherController {
                               nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKey)
             let me = Unmanaged<SpaceSwitcherController>.fromOpaque(refcon).takeUnretainedValue()
             let id = hotKey.id
-            MainActor.assumeIsolated { me.hotKey(id) }
+            MainActor.assumeIsolated { me.pressed(id) }
             return noErr
         }, 1, &spec, me, &handler)
         apply()
@@ -129,6 +129,15 @@ final class SpaceSwitcherController {
         let closed = session
         endSession()
         closedSession = closed
+    }
+
+    /// A shortcut was pressed. Without access it can't do anything, so say why.
+    private func pressed(_ id: UInt32) {
+        if !isMissionControlOpen(), !Accessibility.isTrusted {
+            DispatchQueue.main.async { MainActor.assumeIsolated { Accessibility.explainIfNeeded() } }
+            return
+        }
+        hotKey(id)
     }
 
     func hotKey(_ id: UInt32) {
@@ -248,8 +257,15 @@ final class SpaceSwitcherController {
                 guard let self, self.isGoingOn(session) else { return }
                 guard self.pollTimer != nil, let bar = self.bar, !bar.hasHighlight,
                       CACurrentMediaTime() - start < (MissionControlTree.isInWindowManager ? 3 : 2) else {
+                    let isLate = self.pollTimer != nil && self.bar?.hasHighlight == false && session == self.session
                     self.switchWhenShown = false
                     self.stepsDue = nil
+                    if isLate, !MissionControlTree.isInWindowManager {
+                        Self.log.error("Mission Control did not show its thumbnails in time")
+                        NSSound.beep()
+                        self.endSession()
+                        if self.isMissionControlOpen() { self.startPolling() } // the pointer still highlights
+                    }
                     // It never opened: gives ⌥+arrows and digits back.
                     if MissionControlTree.isInWindowManager, self.bar?.isOpen == false { self.endSession() }
                     return

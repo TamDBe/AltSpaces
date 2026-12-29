@@ -14,7 +14,9 @@ symlinks = {"Applications": "/Applications"}
 # The mounted disk shows the app's own icon.
 icon = os.path.join(app, "Contents/Resources/AppIcon.icns")
 
-# With background@2x.png next to it, for Retina screens.
+# With background@2x.png next to it, for Retina screens. Finder draws icon names
+# in dark text over a picture, in dark mode too, so it stays light. It is 40 pt
+# taller than the window's content, in case a title bar is shorter.
 background = "packaging/dmg/background.png"
 
 # The height includes the title bar (32 pt on macOS 27);

@@ -17,8 +17,9 @@ icon = os.path.join(app, "Contents/Resources/AppIcon.icns")
 # With background@2x.png next to it, for Retina screens.
 background = "packaging/dmg/background.png"
 
-# The height includes the title bar (28 pt); the content is 660 x 400.
-window_rect = ((200, 200), (660, 428))
+# The height includes the title bar (32 pt on macOS 27);
+# the content is 660 x 400.
+window_rect = ((200, 200), (660, 432))
 default_view = "icon-view"
 icon_size = 128
 text_size = 13

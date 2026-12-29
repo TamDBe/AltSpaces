@@ -79,11 +79,7 @@ rm "$DIST/notarize.zip"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 
 # --- DMG for people downloading it -------------------------------------------
-STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
-ditto "$APP" "$STAGE/AltSpaces.app"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "AltSpaces" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+scripts/make-dmg.sh "$APP" "$DMG"
 codesign --force --timestamp --sign "$DEVELOPER_ID" "$DMG"
 notarize "$DMG"
 [ "${SKIP_NOTARIZE:-0}" = 1 ] || xcrun stapler staple "$DMG"

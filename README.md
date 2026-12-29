@@ -31,4 +31,4 @@ Keep track of your spaces as you swipe through them. Turn on **Show Desktop Labe
 
 ## Project information
 
-[Privacy](docs/PRIVACY.md) · [Report a bug](https://github.com/TamDBe/AltSpaces/issues/new?template=bug_report.md)
+[Privacy](docs/PRIVACY.md) · [Report a bug](https://github.com/TamDBe/AltSpaces/issues/new?template=bug_report.md) · [MIT License](LICENSE)

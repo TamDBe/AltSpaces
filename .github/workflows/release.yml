@@ -101,6 +101,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      pull-requests: read # for the release notes
     env:
       VERSION: ${{ needs.version.outputs.version }}
       PREVIOUS_VERSION: ${{ needs.version.outputs.previous }}
@@ -134,8 +135,16 @@ jobs:
           echo "$NOTARY_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
           printf '%s' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key"
 
+      - name: Write the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-notes.sh "$VERSION" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
+
       - name: Build, sign and notarize
         env:
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
           NOTARY_KEY_PATH: ${{ runner.temp }}/notary.p8
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
@@ -158,14 +167,10 @@ jobs:
           if gh release view "$VERSION" >/dev/null 2>&1; then
             exit 0
           fi
-          NOTES="docs/releases/$VERSION.md"
-          if [ ! -s "$NOTES" ]; then
-            NOTES="$RUNNER_TEMP/release-notes.md"
-            CHANGES="https://github.com/$GITHUB_REPOSITORY/commits/$VERSION"
-            if [ -n "$PREVIOUS_VERSION" ]; then
-              CHANGES="https://github.com/$GITHUB_REPOSITORY/compare/$PREVIOUS_VERSION...$VERSION"
-            fi
-            printf 'AltSpaces %s is available. [View the changes](%s).\n' "${VERSION#v}" "$CHANGES" > "$NOTES"
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          if [ -n "$PREVIOUS_VERSION" ]; then
+            printf '\n**Full changelog:** https://github.com/%s/compare/%s...%s\n' \
+              "$GITHUB_REPOSITORY" "$PREVIOUS_VERSION" "$VERSION" >> "$NOTES"
           fi
           gh release create "$VERSION" \
             --title "AltSpaces ${VERSION#v}" \

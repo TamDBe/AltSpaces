@@ -27,6 +27,8 @@ After acceptance, merge a pull request into `main`. Every pull request merged in
 
 Use `release/major/ga` for the v1.0.0 pull request while the current releases are on v0.x. The workflow tags the tested commit and publishes the disk image, update ZIP and appcast to GitHub Releases. Its Homebrew step updates the tap when configured.
 
+The update window and the GitHub release show `docs/releases/<version>.md` if it exists. Otherwise they show the “Release notes” section of the pull request’s description, or its title if that section is empty.
+
 For an explicit version, choose **Actions → Release → Run workflow** on `main`, or push a version tag pointing to a commit from `main`.
 
 Configure `DEVELOPER_ID_P12_BASE64` and `DEVELOPER_ID_P12_PASSWORD` for signing, `NOTARY_KEY_P8_BASE64`, `NOTARY_KEY_ID` and `NOTARY_ISSUER` for notarization, and `SPARKLE_PRIVATE_KEY` for Sparkle update signing. `HOMEBREW_TAP_TOKEN` is optional. Preserve the signing identities across releases so updates and permissions continue to work.

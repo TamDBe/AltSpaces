@@ -13,6 +13,8 @@
 #     NOTARY_KEY_PATH, NOTARY_KEY_ID, NOTARY_ISSUER   an App Store Connect API key (used in CI)
 #   SPARKLE_KEY_FILE   the Sparkle private key exported with `generate_keys -x`; without it,
 #                      sign_update uses the key in the login keychain.
+#   NOTES_FILE         the release notes for the update window, as Markdown
+#                      (default: docs/releases/v<version>.md, if there is one).
 #   SKIP_NOTARIZE=1    signs but doesn't notarize, to try the steps without Apple's service.
 #
 # Writes to dist/: AltSpaces-<version>.dmg, AltSpaces-<version>.zip, appcast.xml, altspaces.rb
@@ -92,7 +94,13 @@ else
 fi
 # sign_update prints: sparkle:edSignature="…" length="…"
 ZIP_URL="https://github.com/$REPO/releases/download/v$VERSION/$(basename "$ZIP")"
-NOTES_URL="https://github.com/$REPO/releases/tag/v$VERSION"
+# The notes are in the feed itself: a link would show the whole web page.
+NOTES_FILE="${NOTES_FILE:-docs/releases/v$VERSION.md}"
+if [ -s "$NOTES_FILE" ]; then
+    NOTES="$(sed 's/]]>/]]]]><![CDATA[>/g' "$NOTES_FILE")"
+else
+    NOTES="AltSpaces $VERSION"
+fi
 cat > "$DIST/appcast.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
@@ -105,7 +113,7 @@ cat > "$DIST/appcast.xml" <<XML
       <sparkle:version>$BUILD</sparkle:version>
       <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>$MIN_MACOS</sparkle:minimumSystemVersion>
-      <sparkle:releaseNotesLink>$NOTES_URL</sparkle:releaseNotesLink>
+      <description sparkle:format="markdown"><![CDATA[$NOTES]]></description>
       <enclosure url="$ZIP_URL" type="application/octet-stream" $SIGNATURE />
     </item>
   </channel>

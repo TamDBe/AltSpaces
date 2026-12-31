@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests the scripts that select a release's version, write its notes and update the
-# Homebrew cask, in throwaway repositories and with a stand-in for gh.
+# Tests the scripts that select a release's version, tag it, write its notes, publish
+# it and update the Homebrew cask, in throwaway repositories and with a stand-in for gh.
 #
 # Usage: scripts/test-release-scripts.sh   (needs git and jq)
 set -euo pipefail
@@ -14,7 +14,41 @@ export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
 unset REQUESTED_VERSION
 
 mkdir "$TEMP/bin"
-printf '#!/bin/sh\ncat "$PULLS"\n' > "$TEMP/bin/gh"
+export RELEASES="$TEMP/releases.json" CALLS="$TEMP/calls" # GitHub's releases, and what was changed
+cat > "$TEMP/bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+change() { jq "$@" "$RELEASES" > "$RELEASES.new"; mv "$RELEASES.new" "$RELEASES"; }
+case "$*" in
+    api*/pulls) cat "$PULLS"; exit ;;
+    api*/releases*) jq -c '.[:1], .[1:]' "$RELEASES"; exit ;; # in two pages
+    release*) ;;
+    *) exit 1 ;;
+esac
+ACTION="$2" TAG="$3"
+shift 3
+FLAGS="" FILES=() DRAFT=false
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --title | --notes-file | --dir | --pattern) shift ;;
+        --latest=*) FLAGS=" $1" ;;
+        --*) ;;
+        *) FILES+=("$(basename "$1")") ;;
+    esac
+    shift
+done
+echo "$ACTION$FLAGS" >> "$CALLS"
+ASSETS="$(jq -nc '$ARGS.positional | map({name: ., state: "uploaded", size: 1})' --args ${FILES[@]+"${FILES[@]}"})"
+case "$ACTION" in
+    create) change --arg tag "$TAG" --argjson new "$ASSETS" '. + [{tag_name: $tag, draft: false, prerelease: false, assets: $new}]' ;;
+    upload)
+        [ -z "${UPLOAD_LOSES:-}" ] || ASSETS="$(jq -c '.[1:]' <<< "$ASSETS")"
+        change --arg tag "$TAG" --argjson new "$ASSETS" 'map(if .tag_name == $tag
+            then .assets |= (map(select(.name as $n | $new | any(.name == $n) | not)) + $new) else . end)' ;;
+    edit) change --arg tag "$TAG" 'map(if .tag_name == $tag then .draft = false else . end)' ;;
+    download) echo published > "dist/AltSpaces-${TAG#v}.dmg" ;;
+esac
+GH
 chmod +x "$TEMP/bin/gh"
 export PATH="$TEMP/bin:$PATH"
 
@@ -119,6 +153,100 @@ echo "Another" > docs/releases/v1.0.1.md
 check "not another version's" "- One" "$(body $'## Release notes\n- One')"
 echo '[]' > "$PULLS"
 check "no pull request" "AltSpaces 1.0.0" "$(notes)"
+
+# --- Tag ------------------------------------------------------------------------
+# A repository with a remote of its own, like GitHub.
+remote() {
+    repo "$@"
+    rm -rf "$TEMP/origin.git"
+    git init -q --bare "$TEMP/origin.git"
+    git remote add origin "$TEMP/origin.git"
+    git push -q origin HEAD:refs/heads/main --tags
+}
+tag() { # action, version: "ok" or "error", then the tag's commit on the remote
+    if scripts/release-tag.sh "$@" > /dev/null 2>&1; then printf 'ok '; else printf 'error '; fi
+    git --git-dir="$TEMP/origin.git" rev-parse -q --verify "refs/tags/$2^{commit}" || true
+}
+
+remote v0.1.6
+HERE="$(git rev-parse HEAD)"
+check "no tag yet" "ok " "$(tag check v1.0.0)"
+check "makes the tag" "ok $HERE" "$(tag push v1.0.0)"
+check "the tag is this commit's" "ok $HERE" "$(tag check v1.0.0)"
+check "again" "ok $HERE" "$(tag push v1.0.0)"
+git tag -a v1.0.1 -m annotated
+git push -q origin v1.0.1
+check "an annotated tag" "ok $HERE" "$(tag check v1.0.1)"
+
+# This run failed before it made its tag, and a later commit took the version. Its
+# checkout may not know.
+remote v0.1.6
+OLD="$(git rev-parse HEAD)"
+commit later
+LATER="$(git rev-parse HEAD)"
+git push -q origin HEAD:refs/heads/main "HEAD:refs/tags/v0.1.7"
+git checkout -q "$OLD"
+check "taken by a later commit" "error $LATER" "$(tag check v0.1.7)"
+check "taken by a later commit, not moved" "error $LATER" "$(tag push v0.1.7)"
+
+# --- Publishing -----------------------------------------------------------------
+# Releases on GitHub: tag, "public", "draft" or "prerelease", files (JSON)
+release() {
+    jq -nc --arg tag "$1" --arg kind "$2" --argjson files "$3" '{tag_name: $tag, draft: ($kind == "draft"),
+        prerelease: ($kind == "prerelease"), assets: ($files | map({name: ., state: "uploaded", size: 1}))}'
+}
+files() { echo "[\"AltSpaces-$1.dmg\",\"AltSpaces-$1.zip\",\"appcast.xml\"]"; }
+# Publishes v1.0.0 with these releases there. Prints what it changed, whether that
+# worked, v1.0.0 as it is then, and whose disk image is in dist/.
+publish() {
+    jq -s . > "$RELEASES"
+    : > "$CALLS"
+    rm -rf dist
+    mkdir dist
+    for file in AltSpaces-1.0.0.dmg AltSpaces-1.0.0.zip appcast.xml notes.md; do echo built > "dist/$file"; done
+    local result=ok
+    scripts/publish-release.sh v1.0.0 dist/notes.md > /dev/null 2>&1 || result=error
+    echo "$(paste -sd, - < "$CALLS"): $result," \
+        "$(jq -r 'map(select(.tag_name == "v1.0.0") | "\(if .draft then "draft" else "public" end) \(.assets | length)") | join(" ")' "$RELEASES")," \
+        "$(cat dist/AltSpaces-1.0.0.dmg)"
+}
+DONE="ok, public 3, built"
+
+remote v0.1.6
+cp "$SCRIPTS/publish-release.sh" scripts/
+scripts/release-tag.sh push v1.0.0 2> /dev/null
+check "first release ever" "create --latest=true: $DONE" "$(publish < /dev/null)"
+check "newer than the last" "create --latest=true: $DONE" "$(release v0.1.6 public '[]' | publish)"
+check "a newer one is out" "create --latest=false: $DONE" \
+    "$( (release v0.1.6 public '[]'; release v1.0.1 public '[]') | publish)"
+check "10 is newer than 9" "create --latest=false: $DONE" \
+    "$( (release v0.9.0 public '[]'; release v1.0.10 public '[]') | publish)"
+git push -q origin HEAD:refs/tags/v1.0.1
+check "a newer tag without a release" "create --latest=true: $DONE" "$(release v0.1.6 public '[]' | publish)"
+check "a newer draft" "create --latest=true: $DONE" "$( (release v0.1.6 public '[]'; release v1.0.1 draft '[]') | publish)"
+check "a newer prerelease and another tag" "create --latest=true: $DONE" \
+    "$( (release v1.1.0 prerelease '[]'; release nightly public '[]') | publish)"
+
+check "out already" "download: ok, public 3, published" "$(release v1.0.0 public "$(files 1.0.0)" | publish)"
+check "out already, on the second page" "download: ok, public 3, published" \
+    "$( (release v1.0.1 public '[]'; release v1.0.0 public "$(files 1.0.0)") | publish)"
+check "out without all files" ": error, public 1, built" "$(release v1.0.0 public '["AltSpaces-1.0.0.dmg"]' | publish)"
+check "out with a file half uploaded" ": error, public 3, built" \
+    "$(release v1.0.0 public "$(files 1.0.0)" | jq '.assets[1].state = "starter"' | publish)"
+check "out as a prerelease" ": error, public 3, built" "$(release v1.0.0 prerelease "$(files 1.0.0)" | publish)"
+
+check "draft with only the disk image" "upload,edit --latest=true: $DONE" "$(release v1.0.0 draft '["AltSpaces-1.0.0.dmg"]' | publish)"
+check "draft with all files gets this build's" "upload,edit --latest=true: $DONE" "$(release v1.0.0 draft "$(files 1.0.0)" | publish)"
+check "draft, a newer one is out" "upload,edit --latest=false: $DONE" \
+    "$( (release v1.0.1 public '[]'; release v1.0.0 draft '[]') | publish)"
+check "draft with a file too many" "upload: error, draft 4, built" "$(release v1.0.0 draft '["other.zip"]' | publish)"
+check "draft that doesn't get all files" "upload: error, draft 2, built" "$(release v1.0.0 draft '[]' | UPLOAD_LOSES=1 publish)"
+check "two drafts" ": error, draft 0 draft 0, built" "$( (release v1.0.0 draft '[]'; release v1.0.0 draft '[]') | publish)"
+
+git commit -q --allow-empty -m later
+check "tag of another commit" ": error, , built" "$(publish < /dev/null)"
+check "tag of another commit, draft" ": error, draft 0, built" "$(release v1.0.0 draft '[]' | publish)"
+check "tag of another commit, out already" ": error, public 3, built" "$(release v1.0.0 public "$(files 1.0.0)" | publish)"
 
 # --- Homebrew cask --------------------------------------------------------------
 cd "$TEMP"

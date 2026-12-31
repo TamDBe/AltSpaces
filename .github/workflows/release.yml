@@ -67,6 +67,10 @@ jobs:
         with:
           fetch-depth: 0 # the build number is the commit count
 
+      # Running only this job again keeps the version selected back then.
+      - name: Check that the version is still this commit's
+        run: scripts/release-tag.sh check "$VERSION"
+
       - name: Import the Developer ID certificate
         env:
           P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
@@ -111,37 +115,18 @@ jobs:
       # GITHUB_TOKEN pushes don't trigger another workflow run. Publish below
       # from the same run and from the commit that passed the test jobs.
       - name: Create and push the version tag
-        run: |
-          if ! git show-ref --verify --quiet "refs/tags/$VERSION"; then
-            git tag "$VERSION" HEAD
-            git push origin "refs/tags/$VERSION"
-          fi
+        run: scripts/release-tag.sh push "$VERSION"
 
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            # Run again: the cask needs the disk image that is out, not this build's.
-            gh release download "$VERSION" --pattern 'AltSpaces-*.dmg' --dir dist --clobber
-            exit 0
-          fi
           NOTES="$RUNNER_TEMP/release-notes.md"
           if [ -n "$PREVIOUS_VERSION" ]; then
             printf '\n**Full changelog:** https://github.com/%s/compare/%s...%s\n' \
               "$GITHUB_REPOSITORY" "$PREVIOUS_VERSION" "$VERSION" >> "$NOTES"
           fi
-          # Updates come from the latest release, so an older one mustn't become that.
-          NEWEST="$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' |
-            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -1)"
-          LATEST=true
-          if [ "$NEWEST" != "$VERSION" ]; then LATEST=false; fi
-          gh release create "$VERSION" \
-            --latest="$LATEST" \
-            --title "AltSpaces ${VERSION#v}" \
-            --notes-file "$NOTES" \
-            --verify-tag \
-            dist/AltSpaces-*.dmg dist/AltSpaces-*.zip dist/appcast.xml
+          scripts/publish-release.sh "$VERSION" "$NOTES"
 
       # Optional: keeps the Homebrew tap up to date. Needs a HOMEBREW_TAP_TOKEN secret
       # with write access to the tap repository (<owner>/homebrew-tap).

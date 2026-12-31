@@ -1,9 +1,9 @@
 # Tests, builds, signs, notarizes and publishes a release.
 #
 # Every pull request merged into main is released, changes to the docs included.
-# The version comes from its source branch: release/major/<name> goes to the next
-# major version (v0.1.0 -> v1.0.0), release/minor/<name> to the next minor one,
-# any other branch raises the last number. See docs/GA-CHECKLIST.md.
+# The version comes from its label or source branch: "major" or release/major/<name>
+# goes to the next major version (v0.1.0 -> v1.0.0), "minor" or release/minor/<name>
+# to the next minor one, anything else raises the last number. See docs/GA-CHECKLIST.md.
 name: Release
 
 on:
@@ -50,12 +50,12 @@ jobs:
           PREVIOUS="$(awk -v version="$REQUESTED_VERSION" '$0 != version && !found { print; found = 1 }' <<< "$VERSIONS")"
           VERSION="$REQUESTED_VERSION"
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ]; then
-            # Use the merged PR's source branch even for squash and rebase merges.
-            BRANCH="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            # Use the merged PR's label and source branch even for squash and rebase merges.
+            PULL="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
               jq -rs --arg commit "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
                 add | map(select(.merged_at != null and .merge_commit_sha == $commit
-                  and .base.ref == "main" and .base.repo.full_name == $repo)) | first | .head.ref // empty')"
-            if [ -z "$BRANCH" ]; then
+                  and .base.ref == "main" and .base.repo.full_name == $repo)) | first // empty')"
+            if [ -z "$PULL" ]; then
               echo "This update to main does not match a merged pull request."
               exit 0
             fi
@@ -73,9 +73,14 @@ jobs:
               MAJOR="${MAJOR:-0}"
               MINOR="${MINOR:-0}"
               PATCH="${PATCH:-0}"
-              case "$BRANCH" in
-                release/major|release/major/*) VERSION="v$((MAJOR + 1)).0.0" ;;
-                release/minor|release/minor/*) VERSION="v$MAJOR.$((MINOR + 1)).0" ;;
+              BUMP="$(jq -r '
+                [.labels[].name] as $labels | .head.ref as $branch
+                | if ($labels | index("major")) or ($branch | test("^release/major(/|$)")) then "major"
+                  elif ($labels | index("minor")) or ($branch | test("^release/minor(/|$)")) then "minor"
+                  else "patch" end' <<< "$PULL")"
+              case "$BUMP" in
+                major) VERSION="v$((MAJOR + 1)).0.0" ;;
+                minor) VERSION="v$MAJOR.$((MINOR + 1)).0" ;;
                 *) VERSION="v$MAJOR.$MINOR.$((PATCH + 1))" ;;
               esac
             fi

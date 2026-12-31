@@ -17,15 +17,15 @@ Record the macOS build, Mac model, display configuration and results. Run the UI
 
 ## Publish
 
-After acceptance, merge a pull request into `main`. Every pull request merged into `main` triggers a release once its tests and signed build pass. The workflow selects the version from the PR’s source branch and the latest version tag.
+After acceptance, merge a pull request into `main`. Every pull request merged into `main` triggers a release once its tests and signed build pass. The workflow selects the version from the PR’s label or source branch and the latest version tag.
 
-| Source branch | Bump from v1.2.3 |
+| Label or source branch | Bump from v1.2.3 |
 | --- | --- |
-| `release/major` or `release/major/<name>` | v2.0.0 |
-| `release/minor` or `release/minor/<name>` | v1.3.0 |
-| Any other branch | v1.2.4 |
+| `major` label, or `release/major/<name>` | v2.0.0 |
+| `minor` label, or `release/minor/<name>` | v1.3.0 |
+| Anything else | v1.2.4 |
 
-Use `release/major/ga` for the v1.0.0 pull request while the current releases are on v0.x. The workflow tags the tested commit and publishes the disk image, update ZIP and appcast to GitHub Releases. Its Homebrew step updates the tap when configured.
+Add the `major` label to the v1.0.0 pull request before merging it, while the current releases are on v0.x. The workflow tags the tested commit and publishes the disk image, update ZIP and appcast to GitHub Releases. Its Homebrew step updates the tap when configured.
 
 The update window and the GitHub release show `docs/releases/<version>.md` if it exists. Otherwise they show the “Release notes” section of the pull request’s description, or its title if that section is empty.
 

@@ -21,15 +21,10 @@ enum SpaceSwitcher {
 
     /// `reload` reads the Spaces again, to see where a swipe ended up.
     static func switchTo(_ target: SpaceInfo, in spaces: [SpaceInfo], reload: @escaping () -> [SpaceInfo]) {
-        guard MissionControlTree.isInWindowManager else {
-            swiping?.cancel()
-            _ = start(target, in: spaces, reload: reload)
-            return
-        }
         requests.begin { isLate in start(target, in: isLate ? reload() : spaces, reload: reload) }
     }
 
-    /// macOS 27: the user is choosing a Space in Mission Control. That counts now.
+    /// The user is choosing a Space in Mission Control. That counts now.
     static func handOver() { requests.handOver() }
 
     private static let requests = SwitchRequests()
@@ -55,8 +50,7 @@ enum SpaceSwitcher {
                     NSSound.beep()
                 }
             }
-            swipe(to: target, steps: delta, at: CGPoint(x: area.midX, y: area.midY), reload: reload)
-            return nil
+            return swipe(to: target, at: CGPoint(x: area.midX, y: area.midY), reload: reload)
         }
         let step = shortcut(id: delta < 0 ? 79 : 81, fallback: Shortcut(
             keyCode: delta < 0 ? 123 : 124, flags: [.maskControl, .maskSecondaryFn]))
@@ -79,29 +73,17 @@ enum SpaceSwitcher {
         Displays.id(of: uuid).map(CGDisplayBounds)
     }
 
-    private static var swiping: Task<Void, Never>?
-
-    /// Swipes `steps` Spaces to the right (left if negative), then checks where
-    /// that ended and does the rest once more if needed.
-    private static func swipe(to target: SpaceInfo, steps: Int, at point: CGPoint, reload: @escaping () -> [SpaceInfo]) {
-        swiping?.cancel()
-        swiping = Task { @MainActor in
-            var left = steps, direction = 1
-            for attempt in 0..<3 {
-                log.notice("switch: \(left, privacy: .public) step(s) on another display, by swipe, attempt \(attempt, privacy: .public)")
-                for _ in 0..<abs(left) {
-                    guard !Task.isCancelled else { return }
-                    await swipeOnce(left * direction > 0 ? 1 : -1, at: point)
-                    try? await Task.sleep(for: .milliseconds(60))
-                }
-                try? await Task.sleep(for: .milliseconds(900))
-                if Task.isCancelled { return }
+    private static func swipe(to target: SpaceInfo, at point: CGPoint, reload: @escaping () -> [SpaceInfo]) -> SwitchRequests.Work {
+        let swipe = SpaceSwipe(
+            stepsLeft: {
                 let now = reload().filter { $0.displayUUID == target.displayUUID }
-                guard let from = now.firstIndex(where: \.isCurrent), let to = now.firstIndex(where: { $0.id == target.id }), from != to else { return }
-                if abs(to - from) > abs(left) { direction = -direction } // went the other way
-                left = to - from
-            }
-            log.notice("switch: still \(left, privacy: .public) step(s) away")
+                guard let from = now.firstIndex(where: \.isCurrent), let to = now.firstIndex(where: { $0.id == target.id }) else { return nil }
+                return to - from
+            },
+            swipe: { await swipeOnce(Double($0), at: point) })
+        return { request in
+            let left = await swipe.run(for: request)
+            log.notice("switch on another display, by swipe: \(left ?? 0, privacy: .public) step(s) left, cancelled: \(request.isCancelled, privacy: .public)")
         }
     }
 

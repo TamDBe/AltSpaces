@@ -138,3 +138,82 @@ final class SwitchRequestsTests: XCTestCase {
         XCTAssertFalse(control.isOpen)
     }
 }
+
+/// Swipes on another display (macOS 26) that overlap, without the Dock.
+@MainActor
+final class SpaceSwipeTests: XCTestCase {
+    /// Eight Spaces. One slides in a moment after its swipe has ended.
+    @MainActor private final class Display {
+        var current = 0, isSwiping = false, overlaps = 0, isReversed = false
+        var swipes: [Int] = []
+        func swipe(_ direction: Int) async {
+            if isSwiping { overlaps += 1 }
+            isSwiping = true
+            swipes.append(direction)
+            try? await Task.sleep(for: .milliseconds(60))
+            isSwiping = false
+            let step = isReversed ? -direction : direction
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                MainActor.assumeIsolated { self.current = min(max(self.current + step, 0), 7) }
+            }
+        }
+    }
+
+    private let display = Display(), requests = SwitchRequests()
+    private var done = 0
+    /// Where the display was as each switch started.
+    private var starts: [Int] = []
+
+    private func go(to space: Int) {
+        requests.begin { [self] _ in
+            starts.append(display.current)
+            let swipe = SpaceSwipe(stepsLeft: { [self] in space - display.current }, swipe: display.swipe)
+            return { [self] request in
+                await swipe.run(for: request)
+                done += 1
+            }
+        }
+    }
+
+    func testSwipesThere() async {
+        go(to: 3)
+        await until { [self] in done == 1 }
+        XCTAssertEqual(display.swipes, [1, 1, 1])
+        XCTAssertEqual(display.current, 3)
+    }
+
+    func testTurnsRoundIfItWentTheOtherWay() async {
+        display.current = 3
+        display.isReversed = true
+        go(to: 4)
+        await until { [self] in done == 1 }
+        XCTAssertEqual(display.swipes, [1, -1, -1])
+        XCTAssertEqual(display.current, 4)
+    }
+
+    /// The new one waits for the swipe that is under way, and counts from where that ends.
+    func testAnotherTargetDuringASwipe() async {
+        go(to: 5)
+        await until { [self] in display.isSwiping }
+        go(to: 0)
+        await until { [self] in done == 2 }
+        XCTAssertEqual(display.overlaps, 0)
+        XCTAssertEqual(starts, [0, 1])
+        XCTAssertEqual(display.swipes, [1, -1])
+        XCTAssertEqual(display.current, 0)
+    }
+
+    func testOnlyTheLastOfManyTargetsCounts() async {
+        go(to: 5)
+        await until { [self] in display.isSwiping }
+        go(to: 0)
+        go(to: 7)
+        go(to: 2)
+        await until { [self] in done == 2 }
+        await pause(0.3)
+        XCTAssertEqual(display.overlaps, 0)
+        XCTAssertEqual(starts, [0, 1])
+        XCTAssertEqual(display.swipes, [1, 1])
+        XCTAssertEqual(display.current, 2)
+    }
+}

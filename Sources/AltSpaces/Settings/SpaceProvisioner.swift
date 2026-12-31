@@ -53,8 +53,11 @@ final class SpaceProvisioner: ObservableObject {
             plan = makePlan(entries, desktops: desktops)
             incomplete = added < total
         }
-        let named = store.apply(entries, to: desktops, using: plan, overwrite: settings.overwriteNames)
-        if let error = store.writeError { report(error); return }
+        let named: Int
+        switch store.apply(entries, to: desktops, using: plan, overwrite: settings.overwriteNames) {
+        case .saved(let count): named = count
+        case .failed(let error): report(error); return
+        }
         if incomplete { return } // Keep the reason Mission Control stopped.
         let absent = plan.absent.map { "Display \($0)" }.formatted(.list(type: .and))
         report("Done: \(desktops.count) desktop Spaces" + (named > 0 ? ", \(named) named." : ".")

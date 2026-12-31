@@ -66,7 +66,8 @@ final class SpaceTests: XCTestCase {
         let space = desktop(1)
         let plan = DefaultSpacePlan(entries: [1], desktops: [1], connected: [1])
         XCTAssertFalse(store.update(space, name: "Rename", style: nil))
-        XCTAssertEqual(store.apply([DefaultSpace(name: "Default")], to: [space], using: plan, overwrite: true), 0)
+        XCTAssertEqual(store.apply([DefaultSpace(name: "Default")], to: [space], using: plan, overwrite: true),
+                       .failed(try XCTUnwrap(store.readError)))
         XCTAssertEqual(try Data(contentsOf: file), original)
         XCTAssertTrue(store.profiles.isEmpty)
     }
@@ -80,6 +81,29 @@ final class SpaceTests: XCTestCase {
 
         XCTAssertFalse(store.update(desktop(1), name: "Unsaved", style: nil))
         XCTAssertNotNil(store.writeError)
+        XCTAssertTrue(store.profiles.isEmpty)
+
+        // Writable again: the same edit goes through, without a relaunch.
+        try FileManager.default.removeItem(at: parent)
+        XCTAssertTrue(store.update(desktop(1), name: "Saved", style: nil))
+        XCTAssertNil(store.writeError)
+        XCTAssertEqual(store.displayName(for: desktop(1)), "Saved")
+        XCTAssertEqual(SpaceStore(fileURL: parent.appendingPathComponent("spaces.json")).displayName(for: desktop(1)), "Saved")
+    }
+
+    /// A list with nothing to change doesn't report an earlier edit that failed.
+    @MainActor
+    func testBatchReportsOnlyItsOwnFailure() async throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let store = SpaceStore(fileURL: parent.appendingPathComponent("spaces.json"))
+        try Data().write(to: parent)
+        let plan = DefaultSpacePlan(entries: [1], desktops: [1], connected: [1])
+        XCTAssertFalse(store.update(desktop(1), name: "Unsaved", style: nil))
+        let error = try XCTUnwrap(store.writeError)
+
+        XCTAssertEqual(store.apply([DefaultSpace(name: "")], to: [desktop(1)], using: plan, overwrite: false), .saved(0))
+        XCTAssertEqual(store.apply([DefaultSpace(name: "Work")], to: [desktop(1)], using: plan, overwrite: false), .failed(error))
         XCTAssertTrue(store.profiles.isEmpty)
     }
 
@@ -100,15 +124,15 @@ final class SpaceTests: XCTestCase {
         var changes = 0
         let subscription = store.$profiles.dropFirst().sink { _ in changes += 1 }
         defer { subscription.cancel() }
-        XCTAssertEqual(store.apply(entries, to: spaces, using: plan, overwrite: false), 2)
+        XCTAssertEqual(store.apply(entries, to: spaces, using: plan, overwrite: false), .saved(2))
         XCTAssertEqual(changes, 1)
         XCTAssertEqual(store.displayName(for: spaces[0]), "Mine")
         XCTAssertEqual(store.style(for: spaces[0]), style)
         XCTAssertEqual(store.displayName(for: spaces[1]), "Play")
         XCTAssertEqual(store.style(for: spaces[1]), custom)
-        XCTAssertEqual(store.apply(entries, to: spaces, using: plan, overwrite: false), 0)
+        XCTAssertEqual(store.apply(entries, to: spaces, using: plan, overwrite: false), .saved(0))
         XCTAssertEqual(changes, 1)
-        XCTAssertEqual(store.apply(entries, to: spaces, using: plan, overwrite: true), 2)
+        XCTAssertEqual(store.apply(entries, to: spaces, using: plan, overwrite: true), .saved(2))
         XCTAssertEqual(changes, 2)
         let saved = SpaceStore(fileURL: file)
         XCTAssertEqual(saved.displayName(for: spaces[0]), "Work")
@@ -117,7 +141,7 @@ final class SpaceTests: XCTestCase {
         entries[0].style = nil
         entries[1].style = nil
         entries[1].name = ""
-        XCTAssertEqual(saved.apply(entries, to: spaces, using: plan, overwrite: true), 1)
+        XCTAssertEqual(saved.apply(entries, to: spaces, using: plan, overwrite: true), .saved(1))
         XCTAssertNil(saved.style(for: spaces[0]))
         XCTAssertEqual(saved.style(for: spaces[1]), style)
     }

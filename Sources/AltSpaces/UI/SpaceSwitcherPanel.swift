@@ -71,6 +71,8 @@ final class SpaceSwitcherController {
         var toggleMissionControl: @MainActor () -> Void = {
             NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
         }
+        /// macOS 27's Mission Control.
+        var isInWindowManager = MissionControlTree.isInWindowManager
         /// Takes keys and clicks, and touches the bar.
         var takesInput = true
     }
@@ -152,7 +154,7 @@ final class SpaceSwitcherController {
         switch id {
         case 1, 2:
             let step = id == 1 ? 1 : -1
-            if open, MissionControlTree.isInWindowManager {
+            if open, outside.isInWindowManager {
                 pressedWhileOpen(step: step)
             } else if open {
                 startSessionIfNeeded()
@@ -209,7 +211,7 @@ final class SpaceSwitcherController {
             Self.log.notice("shortcut: open mission control\(isClosing ? " again" : "", privacy: .public)")
             self.outside.toggleMissionControl()
             self.bar?.expectOpening(until: CACurrentMediaTime() + 1.5)
-            if MissionControlTree.isInWindowManager { self.askAgain(tries: 2, in: self.session) }
+            if self.outside.isInWindowManager { self.askAgain(tries: 2, in: self.session) }
         }
         if isClosing { bar?.takeAsClosed() } else { open() } // ends the last session, if it still goes on
         startSessionIfNeeded()
@@ -217,7 +219,7 @@ final class SpaceSwitcherController {
         // The shortcut needs ⌥ down. A quick tap may have let go of it while
         // Mission Control was being asked to open: have poll() notice that.
         modifierHeld = true
-        if MissionControlTree.isInWindowManager { stepsDue = step }
+        if self.outside.isInWindowManager { stepsDue = step }
         guard isClosing else { showHighlight(); return }
         let session = self.session
         bar?.whenGone { [weak self] in
@@ -256,18 +258,18 @@ final class SpaceSwitcherController {
             MainActor.assumeIsolated {
                 guard let self, self.isGoingOn(session) else { return }
                 guard self.pollTimer != nil, let bar = self.bar, !bar.hasHighlight,
-                      CACurrentMediaTime() - start < (MissionControlTree.isInWindowManager ? 3 : 2) else {
-                    let isLate = self.pollTimer != nil && self.bar?.hasHighlight == false && session == self.session
+                      CACurrentMediaTime() - start < (self.outside.isInWindowManager ? 3 : 2) else {
+                    let isLate = self.pollTimer != nil && self.bar?.hasHighlight == false
                     self.switchWhenShown = false
                     self.stepsDue = nil
-                    if isLate, !MissionControlTree.isInWindowManager {
+                    if isLate, !self.outside.isInWindowManager {
                         Self.log.error("Mission Control did not show its thumbnails in time")
                         NSSound.beep()
                         self.endSession()
                         if self.isMissionControlOpen() { self.startPolling() } // the pointer still highlights
                     }
                     // It never opened: gives ⌥+arrows and digits back.
-                    if MissionControlTree.isInWindowManager, self.bar?.isOpen == false { self.endSession() }
+                    if self.outside.isInWindowManager, self.bar?.isOpen == false { self.endSession() }
                     return
                 }
                 guard bar.knowsCurrent else { self.stepWhenShown(since: start, in: session); return }
@@ -287,8 +289,7 @@ final class SpaceSwitcherController {
     private var session = 0
     /// The last one that ended because Mission Control closed.
     private var closedSession: Int?
-    /// (Before macOS 27 any will do, as ever.)
-    private func isGoingOn(_ session: Int) -> Bool { session == self.session || !MissionControlTree.isInWindowManager }
+    private func isGoingOn(_ session: Int) -> Bool { session == self.session }
 
     private var pollTimer: Timer?
     /// The shortcut has been used, so its other keys work too.
@@ -368,7 +369,7 @@ final class SpaceSwitcherController {
     private func removeClickTap() {
         if let clickTap {
             CGEvent.tapEnable(tap: clickTap, enable: false)
-            if MissionControlTree.isInWindowManager { CFMachPortInvalidate(clickTap) } // or it lingers, turned off
+            if outside.isInWindowManager { CFMachPortInvalidate(clickTap) } // or it lingers, turned off
         }
         if let clickSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), clickSource, .commonModes) }
         clickTap = nil
@@ -408,7 +409,7 @@ final class SpaceSwitcherController {
         modifierHeld = held
         // Hover: only when the pointer really moves.
         guard let point = CGEvent(source: nil)?.location else { return }
-        if MissionControlTree.isInWindowManager, let rest = pointerRest {
+        if outside.isInWindowManager, let rest = pointerRest {
             if hypot(point.x - rest.x, point.y - rest.y) > 6 { pointerRest = nil } else { lastPointer = point; return }
         }
         if let last = lastPointer, hypot(point.x - last.x, point.y - last.y) > 1 {
@@ -452,7 +453,7 @@ final class SpaceSwitcherController {
     /// The real pointer stays where it is. (For macOS 27 see touchBar.)
     private func expandBar(attempt: Int) {
         guard outside.takesInput else { return }
-        guard !MissionControlTree.isInWindowManager else { touchBar(); return }
+        guard !outside.isInWindowManager else { touchBar(); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.25 : 0.12)) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.pollTimer != nil, self.bar?.isExpanded != true else { return }

@@ -112,10 +112,17 @@ final class SpaceStore: ObservableObject {
         return save(updated)
     }
 
+    /// What became of a whole list of names.
+    enum BatchResult: Equatable {
+        /// How many Spaces changed. None is fine too: nothing had to be written.
+        case saved(Int)
+        case failed(String)
+    }
+
     /// Apply a whole list as one published change and one atomic file write.
     func apply(_ entries: [DefaultSpace], to desktops: [SpaceInfo], using plan: DefaultSpacePlan,
-               overwrite: Bool) -> Int {
-        guard readError == nil else { return 0 }
+               overwrite: Bool) -> BatchResult {
+        if let readError { return .failed(readError) }
         var updated = profiles
         var count = 0
         for pair in plan.pairs {
@@ -137,7 +144,8 @@ final class SpaceStore: ObservableObject {
                 count += 1
             }
         }
-        return count > 0 && save(updated) ? count : 0
+        guard count > 0, !save(updated) else { return .saved(count) }
+        return .failed(writeError ?? "AltSpaces couldn’t save your changes.")
     }
 
     func style(for space: SpaceInfo) -> SpaceStyle? {

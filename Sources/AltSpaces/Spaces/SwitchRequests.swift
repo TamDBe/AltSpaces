@@ -1,9 +1,9 @@
 import Foundation
 
-/// One switch at a time (macOS 27). A switch on another display takes a while, as
-/// it goes through Mission Control. A new one, to any Space, takes its place: the
-/// old one stops and closes the Mission Control it opened, and only then the new
-/// one starts. So it never finds that open, or closes one that isn't its own.
+/// One switch at a time. A switch on another display takes a while: it swipes, or
+/// goes through Mission Control on macOS 27. A new one, to any Space, takes its
+/// place: the old one stops, ends the swipe it is in or closes the Mission Control
+/// it opened, and only then the new one starts, with the Spaces as they are by then.
 @MainActor
 final class SwitchRequests {
     /// One request, as its own work sees it.
@@ -101,5 +101,41 @@ struct MissionControlPick {
             await pause(0.05)
         }
         return isSo()
+    }
+}
+
+/// Swipes to a Space on another display, up to macOS 26. Then checks where that
+/// ended, and does the rest again if need be.
+@MainActor
+struct SpaceSwipe {
+    /// Spaces from the current one to the target, negative to the left. nil if it's gone.
+    var stepsLeft: () -> Int?
+    /// One whole swipe, to the right (1) or left (-1). It always ends what it began.
+    var swipe: (Int) async -> Void
+    /// Seconds.
+    var pause: (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+
+    /// Returns the steps that are still left.
+    @discardableResult
+    func run(for request: SwitchRequests.Request) async -> Int? {
+        var left = stepsLeft(), direction = 1
+        for _ in 0..<3 {
+            guard let start = left, start != 0, !request.isCancelled else { return left }
+            var swiped = 0
+            while swiped < abs(start), !request.isCancelled {
+                await swipe(start * direction > 0 ? 1 : -1)
+                swiped += 1
+                await pause(0.06)
+            }
+            // Until macOS is done sliding. If another switch waits for this one,
+            // only until the Spaces show all that was swiped.
+            for _ in 0..<18 {
+                if request.isCancelled, let now = stepsLeft(), abs(now - start) >= swiped { break }
+                await pause(0.05)
+            }
+            left = stepsLeft()
+            if let left, abs(left) > abs(start) { direction = -direction } // went the other way
+        }
+        return left
     }
 }

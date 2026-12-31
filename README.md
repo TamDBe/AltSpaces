@@ -24,6 +24,10 @@ Keep track of your spaces as you swipe through them. Turn on **Show Desktop Labe
 
 ![Desktop names flash when switching Spaces](docs/images/label.gif)
 
+To keep the name in front of your windows all the time, turn on **Show above windows** in **Settings → Labels**. To include full-screen apps, also turn on **Show above full-screen apps**.
+
+![Desktop names stay in front of the windows on every Space](docs/images/label-floating.gif)
+
 ## Troubleshooting
 
 - **⌥ Tab does nothing.** In **Settings → Switcher**, turn on **Space Switcher** and check the selected shortcut. If the AltSpaces menu shows **Allow Access…**, select it and enable AltSpaces in the System Settings page that opens. In Privacy & Security, that page is **Accessibility** on macOS 26, **Device Control and Data Access** on macOS 27.0 to 27.2, and **System & App Protection Override** from macOS 27.3, where AltSpaces needs access to all apps.

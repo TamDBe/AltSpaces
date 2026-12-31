@@ -1,9 +1,10 @@
 import Foundation
 
-/// One switch at a time. A switch on another display takes a while: it swipes, or
-/// goes through Mission Control on macOS 27. A new one, to any Space, takes its
-/// place: the old one stops, ends the swipe it is in or closes the Mission Control
-/// it opened, and only then the new one starts, with the Spaces as they are by then.
+/// One switch at a time. A switch takes a while: macOS slides from Space to Space,
+/// and for another display on macOS 27 it goes through Mission Control. A new one,
+/// to any Space, takes its place: the old one stops, ends the step it is in or
+/// closes the Mission Control it opened, and only then the new one starts, with the
+/// Spaces as they are by then.
 @MainActor
 final class SwitchRequests {
     /// One request, as its own work sees it.
@@ -104,38 +105,50 @@ struct MissionControlPick {
     }
 }
 
-/// Swipes to a Space on another display, up to macOS 26. Then checks where that
-/// ended, and does the rest again if need be.
+/// Goes to a Space step by step: with the keyboard shortcuts, or with swipes on
+/// another display up to macOS 26.
 @MainActor
-struct SpaceSwipe {
+struct SpaceSteps {
     /// Spaces from the current one to the target, negative to the left. nil if it's gone.
     var stepsLeft: () -> Int?
-    /// One whole swipe, to the right (1) or left (-1). It always ends what it began.
-    var swipe: (Int) async -> Void
-    /// Seconds.
-    var pause: (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// One whole step, to the right (1) or left (-1). It always ends what it began.
+    var step: (Int) async -> Void
+    /// Seconds between two of them.
+    var interval: Double
+    /// With more than one, it checks where the steps ended, and does the rest again.
+    var attempts: Int
 
     /// Returns the steps that are still left.
     @discardableResult
     func run(for request: SwitchRequests.Request) async -> Int? {
         var left = stepsLeft(), direction = 1
-        for _ in 0..<3 {
+        for _ in 0..<attempts {
             guard let start = left, start != 0, !request.isCancelled else { return left }
-            var swiped = 0
-            while swiped < abs(start), !request.isCancelled {
-                await swipe(start * direction > 0 ? 1 : -1)
-                swiped += 1
-                await pause(0.06)
+            var taken = 0
+            while taken < abs(start), !request.isCancelled {
+                await step(start * direction > 0 ? 1 : -1)
+                taken += 1
+                await Self.pause(interval)
             }
-            // Until macOS is done sliding. If another switch waits for this one,
-            // only until the Spaces show all that was swiped.
-            for _ in 0..<18 {
-                if request.isCancelled, let now = stepsLeft(), abs(now - start) >= swiped { break }
-                await pause(0.05)
+            // macOS is still sliding, and shows the new Space late. If another switch
+            // waits for this one, only until the Spaces show all the steps taken.
+            await Self.waits {
+                guard let now = stepsLeft() else { return false }
+                return request.isCancelled ? abs(now - start) >= taken : attempts == 1 && now == 0
             }
             left = stepsLeft()
             if let left, abs(left) > abs(start) { direction = -direction } // went the other way
         }
         return left
     }
+
+    /// As long as macOS takes to slide, at most.
+    static func waits(until isSo: () -> Bool) async {
+        for _ in 0..<18 {
+            if isSo() { return }
+            await pause(0.05)
+        }
+    }
+
+    private static func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 }

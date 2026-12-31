@@ -139,9 +139,9 @@ final class SwitchRequestsTests: XCTestCase {
     }
 }
 
-/// Swipes on another display (macOS 26) that overlap, without the Dock.
+/// Switches step by step that overlap, without the Dock.
 @MainActor
-final class SpaceSwipeTests: XCTestCase {
+final class SpaceStepsTests: XCTestCase {
     /// Eight Spaces. One slides in a moment after its swipe has ended.
     @MainActor private final class Display {
         var current = 0, isSwiping = false, overlaps = 0, isReversed = false
@@ -164,12 +164,12 @@ final class SpaceSwipeTests: XCTestCase {
     /// Where the display was as each switch started.
     private var starts: [Int] = []
 
-    private func go(to space: Int) {
+    private func go(to space: Int, attempts: Int = 3) {
         requests.begin { [self] _ in
             starts.append(display.current)
-            let swipe = SpaceSwipe(stepsLeft: { [self] in space - display.current }, swipe: display.swipe)
+            let steps = SpaceSteps(stepsLeft: { [self] in space - display.current }, step: display.swipe, interval: 0.06, attempts: attempts)
             return { [self] request in
-                await swipe.run(for: request)
+                await steps.run(for: request)
                 done += 1
             }
         }
@@ -215,5 +215,19 @@ final class SpaceSwipeTests: XCTestCase {
         XCTAssertEqual(starts, [0, 1])
         XCTAssertEqual(display.swipes, [1, 1])
         XCTAssertEqual(display.current, 2)
+    }
+
+    /// By the keyboard shortcuts. The first has taken its step, but the display
+    /// still shows the old Space, which is the one chosen next.
+    func testBackAgainWhileItStillSlides() async {
+        go(to: 1, attempts: 1)
+        await until { [self] in display.swipes == [1] && !display.isSwiping }
+        XCTAssertEqual(display.current, 0)
+        go(to: 0, attempts: 1)
+        await until { [self] in done == 2 }
+        await pause(0.3)
+        XCTAssertEqual(starts, [0, 1])
+        XCTAssertEqual(display.swipes, [1, -1])
+        XCTAssertEqual(display.current, 0)
     }
 }

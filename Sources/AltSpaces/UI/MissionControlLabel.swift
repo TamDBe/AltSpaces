@@ -140,7 +140,9 @@ final class MissionControlLabel {
             listen()
             return
         }
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
+        // Without access the Dock tells nothing; attachOnceAllowed comes back here.
+        guard Accessibility.isTrusted,
+              let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
         var created: AXObserver?
         let callback: AXObserverCallback = { _, _, notification, refcon in
             guard let refcon else { return }
@@ -169,6 +171,7 @@ final class MissionControlLabel {
             pollTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.poll() }
             }
+            pollTimer?.tolerance = 0.05
         }
     }
 

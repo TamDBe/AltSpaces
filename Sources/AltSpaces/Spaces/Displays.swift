@@ -70,3 +70,35 @@ enum Displays {
         return (value as? NSNumber)?.uint32Value
     }
 }
+
+/// Tells a change of the displays from the rest of what macOS calls a change of
+/// screen parameters. It says so for every step of the brightness range too, as HDR
+/// video comes and goes: some 25 times in 2 seconds (measured on 27.3.1).
+struct DisplayLayout {
+    struct Display: Equatable {
+        let id: UInt32
+        let frame: CGRect
+        let scale: CGFloat
+    }
+    private var last: [Display]
+    private var changed: TimeInterval?
+
+    init(_ displays: [Display]) { last = displays }
+
+    /// Whether displays came, went, moved or changed size: now, or in the last 2
+    /// seconds. macOS may still be moving windows and Spaces around for that long.
+    mutating func isChanging(to displays: [Display], at time: TimeInterval) -> Bool {
+        if displays != last {
+            last = displays
+            changed = time
+        }
+        return changed.map { time - $0 < 2 } ?? false
+    }
+
+    @MainActor static var current: [Display] {
+        NSScreen.screens.map { screen in
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            return Display(id: number?.uint32Value ?? 0, frame: screen.frame, scale: screen.backingScaleFactor)
+        }
+    }
+}

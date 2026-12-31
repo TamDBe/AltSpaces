@@ -26,6 +26,7 @@ final class AppState: ObservableObject {
 
     private var cancellables: Set<AnyCancellable> = []
     private var screenObserver: NSObjectProtocol?
+    private var displayLayout = DisplayLayout(DisplayLayout.current)
 
     init() {
         menuBarNames = MenuBarNames(monitor: monitor, store: store)
@@ -222,9 +223,11 @@ final class AppState: ObservableObject {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.desktopLabels.reset()
-                self?.flashCoordinator.screensDidChange()
-                self?.updateDesktopLabels()
+                // New labels take a moment to show, so only if the old ones don't fit.
+                guard let self, self.displayLayout.isChanging(to: DisplayLayout.current, at: CACurrentMediaTime()) else { return }
+                self.desktopLabels.reset()
+                self.flashCoordinator.screensDidChange()
+                self.updateDesktopLabels()
             }
         }
         // Per-Space name labels. Each display switches Spaces on its own; moving

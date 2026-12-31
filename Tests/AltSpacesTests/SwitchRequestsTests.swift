@@ -138,3 +138,96 @@ final class SwitchRequestsTests: XCTestCase {
         XCTAssertFalse(control.isOpen)
     }
 }
+
+/// Switches step by step that overlap, without the Dock.
+@MainActor
+final class SpaceStepsTests: XCTestCase {
+    /// Eight Spaces. One slides in a moment after its swipe has ended.
+    @MainActor private final class Display {
+        var current = 0, isSwiping = false, overlaps = 0, isReversed = false
+        var swipes: [Int] = []
+        func swipe(_ direction: Int) async {
+            if isSwiping { overlaps += 1 }
+            isSwiping = true
+            swipes.append(direction)
+            try? await Task.sleep(for: .milliseconds(60))
+            isSwiping = false
+            let step = isReversed ? -direction : direction
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                MainActor.assumeIsolated { self.current = min(max(self.current + step, 0), 7) }
+            }
+        }
+    }
+
+    private let display = Display(), requests = SwitchRequests()
+    private var done = 0
+    /// Where the display was as each switch started.
+    private var starts: [Int] = []
+
+    private func go(to space: Int, attempts: Int = 3) {
+        requests.begin { [self] _ in
+            starts.append(display.current)
+            let steps = SpaceSteps(stepsLeft: { [self] in space - display.current }, step: display.swipe, interval: 0.06, attempts: attempts)
+            return { [self] request in
+                await steps.run(for: request)
+                done += 1
+            }
+        }
+    }
+
+    func testSwipesThere() async {
+        go(to: 3)
+        await until { [self] in done == 1 }
+        XCTAssertEqual(display.swipes, [1, 1, 1])
+        XCTAssertEqual(display.current, 3)
+    }
+
+    func testTurnsRoundIfItWentTheOtherWay() async {
+        display.current = 3
+        display.isReversed = true
+        go(to: 4)
+        await until { [self] in done == 1 }
+        XCTAssertEqual(display.swipes, [1, -1, -1])
+        XCTAssertEqual(display.current, 4)
+    }
+
+    /// The new one waits for the swipe that is under way, and counts from where that ends.
+    func testAnotherTargetDuringASwipe() async {
+        go(to: 5)
+        await until { [self] in display.isSwiping }
+        go(to: 0)
+        await until { [self] in done == 2 }
+        XCTAssertEqual(display.overlaps, 0)
+        XCTAssertEqual(starts, [0, 1])
+        XCTAssertEqual(display.swipes, [1, -1])
+        XCTAssertEqual(display.current, 0)
+    }
+
+    func testOnlyTheLastOfManyTargetsCounts() async {
+        go(to: 5)
+        await until { [self] in display.isSwiping }
+        go(to: 0)
+        go(to: 7)
+        go(to: 2)
+        await until { [self] in done == 2 }
+        await pause(0.3)
+        XCTAssertEqual(display.overlaps, 0)
+        XCTAssertEqual(starts, [0, 1])
+        XCTAssertEqual(display.swipes, [1, 1])
+        XCTAssertEqual(display.current, 2)
+    }
+
+    /// By the keyboard shortcuts. The first has taken its step, but the display
+    /// still shows the old Space, which is the one chosen next.
+    func testBackAgainWhileItStillSlides() async {
+        go(to: 1, attempts: 1)
+        await until { [self] in display.swipes == [1] && !display.isSwiping }
+        XCTAssertEqual(display.current, 0)
+        go(to: 0, attempts: 1)
+        await until { [self] in done == 2 }
+        await pause(0.3)
+        XCTAssertEqual(starts, [0, 1])
+        XCTAssertEqual(display.swipes, [1, -1])
+        XCTAssertEqual(display.current, 0)
+    }
+}

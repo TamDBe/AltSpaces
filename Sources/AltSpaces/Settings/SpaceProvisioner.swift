@@ -28,6 +28,7 @@ final class SpaceProvisioner: ObservableObject {
     /// assigned to it, then names them.
     func run() async {
         guard !isRunning else { return }
+        if let error = store.readError { report(error); return }
         let entries = settings.defaultSpaces
         guard !entries.isEmpty else { report("No default Spaces set."); return }
         isRunning = true
@@ -52,7 +53,11 @@ final class SpaceProvisioner: ObservableObject {
             plan = makePlan(entries, desktops: desktops)
             incomplete = added < total
         }
-        let named = store.apply(entries, to: desktops, using: plan, overwrite: settings.overwriteNames)
+        let named: Int
+        switch store.apply(entries, to: desktops, using: plan, overwrite: settings.overwriteNames) {
+        case .saved(let count): named = count
+        case .failed(let error): report(error); return
+        }
         if incomplete { return } // Keep the reason Mission Control stopped.
         let absent = plan.absent.map { "Display \($0)" }.formatted(.list(type: .and))
         report("Done: \(desktops.count) desktop Spaces" + (named > 0 ? ", \(named) named." : ".")

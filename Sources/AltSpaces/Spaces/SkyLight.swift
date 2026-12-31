@@ -7,7 +7,7 @@ import os
 ///
 /// Symbols are resolved at runtime with `dlsym`, so a missing or renamed symbol
 /// in a future macOS release degrades a feature instead of crashing at launch.
-/// Every call here works with SIP enabled on macOS 14, 15 and 26, with one
+/// Every call here works with SIP enabled on macOS 26, with one
 /// exception noted on `setCurrentSpace`.
 ///
 /// Deliberately NOT bound: `SLSMoveWindowsToManagedSpace`, `SLSAddWindowsToSpaces`,

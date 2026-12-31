@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "AltSpaces",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("26.0")],
     dependencies: [
         // Updates outside the Mac App Store: https://sparkle-project.org
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"),

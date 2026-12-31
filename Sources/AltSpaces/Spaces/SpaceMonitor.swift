@@ -94,6 +94,6 @@ final class SpaceMonitor: ObservableObject {
 
     func switchTo(_ space: SpaceInfo) {
         refresh()
-        SpaceSwitcher.switchTo(space, in: spaces) { [weak self] in self?.snapshot().spaces ?? [] }
+        SpaceSwitcher.switchTo(space) { [weak self] in self?.snapshot().spaces ?? [] }
     }
 }

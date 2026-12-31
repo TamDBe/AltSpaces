@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import AltSpaces
 
-/// The shortcut's sessions on macOS 27, without Mission Control.
+/// The shortcut's sessions, without Mission Control: as on macOS 27, except where it says so.
 @MainActor
 final class ShortcutTests: XCTestCase {
     /// A Spaces bar with five Spaces, the first of them current.
@@ -45,11 +45,15 @@ final class ShortcutTests: XCTestCase {
     private var isHeld = true
 
     override func setUp() async throws {
-        try XCTSkipUnless(MissionControlTree.isInWindowManager, "macOS 27 only")
         bar = Bar()
         isHeld = true
+        start(isInWindowManager: true)
+    }
+
+    private func start(isInWindowManager: Bool) {
         shortcut = SpaceSwitcherController(outside: .init(modifierIsDown: { [unowned self] in isHeld },
-                                                          toggleMissionControl: { [unowned self] in bar.toggled += 1 }, takesInput: false))
+                                                          toggleMissionControl: { [unowned self] in bar.toggled += 1 },
+                                                          isInWindowManager: isInWindowManager, takesInput: false))
         shortcut.bar = bar
         shortcut.isMissionControlOpen = { [unowned self] in bar.isOpen }
         bar.didClose = { [unowned self] in shortcut.missionControlDidClose() }
@@ -193,5 +197,46 @@ final class ShortcutTests: XCTestCase {
         shortcut.missionControlDidOpen()
         await pause(0.9)
         XCTAssertEqual(bar.toggled, 2)
+    }
+
+    // MARK: macOS 26
+
+    func testAQuickTapOnMacOS26() async {
+        start(isInWindowManager: false)
+        shortcut.hotKey(forward)
+        isHeld = false
+        await pause(0.1)
+        bar.open(expanded: true)
+        await until { [self] in !bar.chosen.isEmpty }
+        await pause(0.1)
+        XCTAssertEqual(bar.chosen, [1])
+        XCTAssertEqual(bar.toggled, 1)
+    }
+
+    /// The wait of a session that ended leaves a Mission Control opened some other way alone.
+    func testAnEarlierWaitDoesNotHighlightOnMacOS26() async {
+        start(isInWindowManager: false)
+        shortcut.hotKey(forward)
+        bar.close()
+        bar.open(expanded: true)
+        shortcut.missionControlDidOpen()
+        await pause(0.2)
+        XCTAssertNil(bar.highlight)
+    }
+
+    /// ... and, when its time is up, doesn't make the next session forget that ⌥ was let go.
+    func testAnEarlierWaitDoesNotKeepTheNextFromSwitchingOnMacOS26() async {
+        start(isInWindowManager: false)
+        shortcut.hotKey(forward)
+        await pause(1.4)
+        bar.open(expanded: false)
+        bar.close()
+        shortcut.hotKey(forward)
+        isHeld = false
+        await pause(0.9) // the first wait is over 2 s old
+        XCTAssertEqual(bar.chosen, [])
+        bar.open(expanded: true)
+        await until(atMost: 3) { [self] in !bar.chosen.isEmpty }
+        XCTAssertEqual(bar.chosen, [1])
     }
 }

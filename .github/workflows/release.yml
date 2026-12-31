@@ -3,7 +3,8 @@
 # Every pull request merged into main is released, changes to the docs included.
 # The version comes from its label or source branch: "major" or release/major/<name>
 # goes to the next major version (v0.1.0 -> v1.0.0), "minor" or release/minor/<name>
-# to the next minor one, anything else raises the last number. See docs/GA-CHECKLIST.md.
+# to the next minor one, anything else raises the last number (scripts/release-version.sh).
+# See docs/GA-CHECKLIST.md.
 name: Release
 
 on:
@@ -44,56 +45,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_VERSION: ${{ inputs.version || (github.ref_type == 'tag' && github.ref_name) || '' }}
-        run: |
-          git merge-base --is-ancestor HEAD origin/main
-          VERSIONS="$(git tag --sort=-version:refname | awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/')"
-          PREVIOUS="$(awk -v version="$REQUESTED_VERSION" '$0 != version && !found { print; found = 1 }' <<< "$VERSIONS")"
-          VERSION="$REQUESTED_VERSION"
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ]; then
-            # Use the merged PR's label and source branch even for squash and rebase merges.
-            PULL="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
-              jq -rs --arg commit "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
-                add | map(select(.merged_at != null and .merge_commit_sha == $commit
-                  and .base.ref == "main" and .base.repo.full_name == $repo)) | first // empty')"
-            if [ -z "$PULL" ]; then
-              echo "This update to main does not match a merged pull request."
-              exit 0
-            fi
-            EXISTING="$(git tag --points-at HEAD --sort=-version:refname |
-              awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ && !found { print; found = 1 }')"
-            if [ -n "$EXISTING" ]; then
-              VERSION="$EXISTING"
-              PREVIOUS="$(awk -v version="$VERSION" '$0 != version && !found { print; found = 1 }' <<< "$VERSIONS")"
-            else
-              if [ -n "$PREVIOUS" ] && ! git merge-base --is-ancestor "$PREVIOUS^{commit}" HEAD; then
-                echo "::error::The latest release is not an ancestor of this merge."
-                exit 1
-              fi
-              IFS=. read -r MAJOR MINOR PATCH <<< "${PREVIOUS#v}"
-              MAJOR="${MAJOR:-0}"
-              MINOR="${MINOR:-0}"
-              PATCH="${PATCH:-0}"
-              BUMP="$(jq -r '
-                [.labels[].name] as $labels | .head.ref as $branch
-                | if ($labels | index("major")) or ($branch | test("^release/major(/|$)")) then "major"
-                  elif ($labels | index("minor")) or ($branch | test("^release/minor(/|$)")) then "minor"
-                  else "patch" end' <<< "$PULL")"
-              case "$BUMP" in
-                major) VERSION="v$((MAJOR + 1)).0.0" ;;
-                minor) VERSION="v$MAJOR.$((MINOR + 1)).0" ;;
-                *) VERSION="v$MAJOR.$MINOR.$((PATCH + 1))" ;;
-              esac
-            fi
-          fi
-          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          if TAG_COMMIT="$(git rev-parse -q --verify "refs/tags/$VERSION^{commit}")"; then
-            if [ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]; then
-              echo "::error::$VERSION already points to another commit."
-              exit 1
-            fi
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "previous=$PREVIOUS" >> "$GITHUB_OUTPUT"
+        run: scripts/release-version.sh >> "$GITHUB_OUTPUT"
 
   test:
     needs: version
@@ -170,6 +122,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$VERSION" >/dev/null 2>&1; then
+            # Run again: the cask needs the disk image that is out, not this build's.
+            gh release download "$VERSION" --pattern 'AltSpaces-*.dmg' --dir dist --clobber
             exit 0
           fi
           NOTES="$RUNNER_TEMP/release-notes.md"
@@ -177,7 +131,13 @@ jobs:
             printf '\n**Full changelog:** https://github.com/%s/compare/%s...%s\n' \
               "$GITHUB_REPOSITORY" "$PREVIOUS_VERSION" "$VERSION" >> "$NOTES"
           fi
+          # Updates come from the latest release, so an older one mustn't become that.
+          NEWEST="$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' |
+            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -1)"
+          LATEST=true
+          if [ "$NEWEST" != "$VERSION" ]; then LATEST=false; fi
           gh release create "$VERSION" \
+            --latest="$LATEST" \
             --title "AltSpaces ${VERSION#v}" \
             --notes-file "$NOTES" \
             --verify-tag \
@@ -195,8 +155,7 @@ jobs:
           fi
           TAP="${GITHUB_REPOSITORY_OWNER}/homebrew-tap"
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP}.git" "$RUNNER_TEMP/tap"
-          mkdir -p "$RUNNER_TEMP/tap/Casks"
-          cp dist/altspaces.rb "$RUNNER_TEMP/tap/Casks/altspaces.rb"
+          scripts/update-cask.sh dist/altspaces.rb "dist/AltSpaces-${VERSION#v}.dmg" "$RUNNER_TEMP/tap"
           cd "$RUNNER_TEMP/tap"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

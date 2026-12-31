@@ -25,6 +25,8 @@ After acceptance, merge a pull request into `main`. Every pull request merged in
 | `minor` label, or `release/minor/<name>` | v1.3.0 |
 | Anything else | v1.2.4 |
 
+If the label and the branch disagree, the bigger step counts. Running the workflow of an older release again changes neither the latest release nor the Homebrew cask.
+
 Add the `major` label to the v1.0.0 pull request before merging it, while the current releases are on v0.x. The workflow tags the tested commit and publishes the disk image, update ZIP and appcast to GitHub Releases. Its Homebrew step updates the tap when configured.
 
 The update window and the GitHub release show `docs/releases/<version>.md` if it exists. Otherwise they show the “Release notes” section of the pull request’s description, or its title if that section is empty.

@@ -1,6 +1,6 @@
 # Runs the unit tests for every pull request and before every release, on macOS 26
-# and on 27 (the tests of what only macOS 27 does are skipped on 26). It needs no
-# secrets.
+# and on 27 (the tests of what only macOS 27 does are skipped on 26), and those of
+# the release scripts. It needs no secrets.
 name: Swift tests
 
 on:
@@ -28,3 +28,16 @@ jobs:
         with:
           persist-credentials: false
       - run: swift test --disable-automatic-resolution
+
+  release-scripts:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-26] # the release workflow uses them on both
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: scripts/test-release-scripts.sh

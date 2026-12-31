@@ -12,34 +12,78 @@ final class MissionControlAnnouncements {
     private static let log = Logger(subsystem: "app.altspaces.AltSpaces", category: "missioncontrol")
 
     enum Event: Equatable {
-        case opens, closes
+        /// Mission Control opens.
+        case opens
+        /// App Exposé or Show Desktop does.
+        case opensOther
+        case closes
 
         /// nil for everything else WindowManager tells.
         nonisolated init?(_ notification: String) {
             switch notification {
-            case "AXExposeShowAllWindows", "AXExposeShowFrontWindows", "AXExposeShowDesktop": self = .opens
+            case "AXExposeShowAllWindows": self = .opens
+            case "AXExposeShowFrontWindows", "AXExposeShowDesktop": self = .opensOther
             case "AXExposeExit": self = .closes
             default: return nil
             }
         }
     }
 
-    /// Whether openings are announced, going by the last ones: only then is there
-    /// no need to keep looking for Mission Control.
+    /// Whether openings of Mission Control are announced, going by the last one
+    /// that was seen: only then is there no need to keep looking for it. An
+    /// announcement alone proves nothing, it has to be seen open as well.
     struct Trust: Equatable {
         private(set) var isEarned = false
-        private var openAnnounced: CFTimeInterval = -.infinity
+        /// Announced, and not closed since.
+        private var announced: CFTimeInterval?
+        private var isOpen = false
+        private var wasAnnounced = false
 
         mutating func heard(_ event: Event, at time: CFTimeInterval) {
-            guard event == .opens else { return }
-            openAnnounced = time
-            isEarned = true
+            guard event == .opens else { announced = nil; return }
+            // Kept while it is open too: it may have closed and opened again
+            // before we noticed.
+            announced = time
+            if isOpen { confirm() }
         }
 
-        /// Mission Control was seen from `opened` on, and is closed now. Its
-        /// opening may be announced a little before we see it.
-        mutating func closed(opened: CFTimeInterval) {
-            if openAnnounced < opened - 2 { isEarned = false }
+        /// Mission Control was seen to be open. Mostly it is announced a little earlier.
+        mutating func opened(at time: CFTimeInterval) {
+            isOpen = true
+            wasAnnounced = false
+            if let announced, time - announced < 2 { confirm() }
+        }
+
+        mutating func closed() {
+            if isOpen, !wasAnnounced { isEarned = false }
+            isOpen = false
+        }
+
+        private mutating func confirm() {
+            wasAnnounced = true
+            isEarned = true
+        }
+    }
+
+    /// Does something over and over for a while. Started again, the earlier round
+    /// is over and can't end the new one.
+    @MainActor
+    final class Repeater {
+        private var round = 0
+
+        /// Goes on until `body` returns true or the time is up.
+        func start(for duration: CFTimeInterval, _ body: @escaping () -> Bool) {
+            stop()
+            step(round, until: CACurrentMediaTime() + duration, body)
+        }
+
+        func stop() { round += 1 }
+
+        private func step(_ round: Int, until end: CFTimeInterval, _ body: @escaping () -> Bool) {
+            guard round == self.round, CACurrentMediaTime() < end, !body() else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+                MainActor.assumeIsolated { self?.step(round, until: end, body) }
+            }
         }
     }
 

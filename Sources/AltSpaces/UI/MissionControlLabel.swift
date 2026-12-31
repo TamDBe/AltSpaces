@@ -191,23 +191,21 @@ final class MissionControlLabel {
         guard Accessibility.isTrusted else { return } // attachOnceAllowed comes back here
         announcements = MissionControlAnnouncements(of: owner) { [weak self] event in
             guard let self else { return }
-            self.trust.heard(event, at: CACurrentMediaTime())
+            let time = CACurrentMediaTime()
+            self.trust.heard(event, at: time)
             self.updatePolling()
-            // It may be told before the bar is there.
-            self.announcedOpen = event == .opens
-            if event == .opens { self.lookAnnounced(until: CACurrentMediaTime() + 1) }
+            guard event != .closes else { self.announcedLook.stop(); return }
+            // It is told before the bar is there. If it still counts as open from
+            // before, goes on until that has been noticed to be over.
+            self.announcedLook.start(for: 1) { [weak self] in
+                guard let self else { return true }
+                self.lookForSpacesBar()
+                return self.isOpen && self.openedAt >= time
+            }
         }
     }
 
-    private var announcedOpen = false
-
-    private func lookAnnounced(until end: CFTimeInterval) {
-        guard announcedOpen, !isOpen, CACurrentMediaTime() < end else { announcedOpen = false; return }
-        lookForSpacesBar()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
-            MainActor.assumeIsolated { self?.lookAnnounced(until: end) }
-        }
-    }
+    private let announcedLook = MissionControlAnnouncements.Repeater()
 
     private func updatePolling() {
         guard trust.isEarned == (pollTimer != nil) else { return }
@@ -590,8 +588,8 @@ final class MissionControlLabel {
         let since = openingSince
         openingSince = nil
         if open, !wasOpen { openedAt = CACurrentMediaTime() }
-        if wasOpen, !open, MissionControlTree.isInWindowManager {
-            trust.closed(opened: openedAt)
+        if open != wasOpen, MissionControlTree.isInWindowManager {
+            if open { trust.opened(at: openedAt) } else { trust.closed() }
             updatePolling()
         }
         if wasOpen && !open { didClose() }
